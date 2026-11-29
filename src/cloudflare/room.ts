@@ -481,6 +481,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
           this.infos.set(info.deviceId, info);
         }
         this.setViewers(message.viewers);
+        // The resumed subscriptions may differ from the ones before the drop.
+        this.attachTracks();
         this.busy = false;
         this.setStatus('connected');
         this.changed();

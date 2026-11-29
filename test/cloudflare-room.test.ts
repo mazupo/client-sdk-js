@@ -619,6 +619,7 @@ async function main() {
     reset();
     const setup = await joinedRoom([device("cam", LIVE, 1)]);
     await subscribed(setup, [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }]);
+    const before = setup.devices()[0].stream;
     setup.ws.drop(1006);
     await flush();
     check(setup.statuses.at(-1) === "reconnecting", "reconnecting");
@@ -637,7 +638,7 @@ async function main() {
     });
     await flush();
     check(FakePeer.all.length === 1 && ws2.requests("offer").length === 0, "same PeerConnection, no new offer");
-    check(setup.devices()[0].stream?.getTracks().length === 1, "the stream stays");
+    check(before !== undefined && setup.devices()[0].stream === before, "the stream stays");
     check(setup.statuses.at(-1) === "connected", "connected again");
     setup.room.disconnect();
   }
@@ -1093,6 +1094,33 @@ async function main() {
     }
     check(refused, "a secret under 16 characters throws");
     delete (globalThis as any).sessionStorage;
+  }
+
+  console.log("[33] resumed with fewer subscriptions: the stream follows them");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { tracks: ["video", "audio"] })]);
+    await subscribed(setup, [
+      { deviceId: "cam", trackName: "video", mid: "1", generation: 1 },
+      { deviceId: "cam", trackName: "audio", mid: "2", generation: 1 },
+    ]);
+    setup.ws.drop(1006);
+    await advance(1_000);
+    const ws2 = FakeWebSocket.all[1];
+    ws2.open();
+    ws2.receive({
+      joined: {
+        viewerId: "alice",
+        room: "lab-a",
+        resumed: true,
+        devices: [device("cam", LIVE, 1, { tracks: ["video", "audio"] })],
+        subscriptions: [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }],
+      },
+    });
+    await flush();
+    const tracks = setup.devices()[0].stream?.getTracks();
+    check(tracks?.length === 1 && tracks[0] === setup.pc.transceivers[0].receiver.track, "only the track still subscribed");
+    setup.room.disconnect();
   }
 }
 
