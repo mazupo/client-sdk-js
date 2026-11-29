@@ -63,6 +63,41 @@ Each device has a `state`:
 
 If a device does not play, its `error` says why. For example, `viewer_limit` means that the device already has the most viewers.
 
+## A tile for each video track
+
+If a device sends more than one video track, you can show each one in a tile of its own. Use this instead of the example above. `room.trackName(track)` gives the name that the device gave the track, such as `video_track`. Key each tile by `track.id`, and use the name only as its label:
+
+```javascript
+function addTile(id, track) {
+  const video = document.createElement('video');
+  video.id = id;
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true;
+  video.srcObject = new MediaStream([track]);
+  tiles.append(video);
+  return video;
+}
+
+room.onDevices = (devices) => {
+  const keep = new Set();
+  for (const device of devices) {
+    for (const track of device.stream?.getVideoTracks() ?? []) {
+      const id = `video-${track.id}`;
+      keep.add(id);
+      const video = document.getElementById(id) ?? addTile(id, track);
+      video.title = `${device.deviceId}: ${room.trackName(track)}`;
+    }
+  }
+  // Remove the tiles of tracks that are gone.
+  for (const video of tiles.querySelectorAll('video')) {
+    if (!keep.has(video.id)) video.remove();
+  }
+};
+```
+
+A tile stays with its track. If the track gets a new name, only the label changes.
+
 ## Send messages to a device
 
 With `ipc: true`, the room also opens each device's IPC channels, `_lossy` and `_reliable`. Messages from a device arrive in `onMessage`. The device must run with `--enable-ipc`.

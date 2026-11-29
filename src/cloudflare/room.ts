@@ -186,6 +186,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   /** Other viewers' microphones that failed, by viewer id. */
   private readonly micRetries = new Map<string, Retry>();
   private readonly streams = new Map<string, MediaStream>();
+  /** The name of each track in `streams`. */
+  private trackNames = new Map<MediaStreamTrack, string>();
   /** Other viewers' voices, by viewer id. */
   private readonly viewerStreams = new Map<string, MediaStream>();
   /** takeControl() calls that wait for the device's channels to open. */
@@ -227,6 +229,11 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         stream: me ? undefined : this.viewerStreams.get(info.viewerId),
       };
     });
+  }
+
+  /** The name the device gave this track of its `stream`, e.g. `video_track`. */
+  trackName(track: MediaStreamTrack): string | undefined {
+    return this.trackNames.get(track);
   }
 
   /** Joins the room. */
@@ -1052,6 +1059,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     this.subscriptions.clear();
     this.micPending = false;
     this.micPublished = false;
+    this.trackNames.clear();
     if (this.streams.size > 0) {
       this.streams.clear();
       this.changed();
@@ -1093,6 +1101,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   private attachTracks() {
     const byDevice = new Map<string, MediaStreamTrack[]>();
     const byViewer = new Map<string, MediaStreamTrack[]>();
+    const names = new Map<MediaStreamTrack, string>();
     for (const transceiver of this.peer?.transceivers() ?? []) {
       const sub = transceiver.mid ? this.subscriptions.get(transceiver.mid) : undefined;
       const track = transceiver.receiver.track;
@@ -1103,6 +1112,9 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       const tracks = map.get(key) ?? [];
       tracks.push(track);
       map.set(key, tracks);
+      if (!sub.viewerId) {
+        names.set(track, sub.trackName);
+      }
     }
     let voices = false;
     for (const viewerId of new Set([...this.viewerStreams.keys(), ...byViewer.keys()])) {
@@ -1138,6 +1150,11 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         this.streams.delete(deviceId);
       }
     }
+    // A transceiver the SFU reused keeps its track under a new name: the same stream, a new list.
+    if ([...names].some(([track, name]) => this.trackNames.get(track) !== name)) {
+      changed = true;
+    }
+    this.trackNames = names;
     if (changed) {
       this.changed();
     }

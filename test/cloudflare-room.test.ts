@@ -1122,6 +1122,47 @@ async function main() {
     check(tracks?.length === 1 && tracks[0] === setup.pc.transceivers[0].receiver.track, "only the track still subscribed");
     setup.room.disconnect();
   }
+
+  console.log("[34] trackName: the name of each track; a new stream only when the tracks change");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { tracks: ["video_track_a", "video_track_b", "audio_track"] })]);
+    const sub = (trackName: string, mid: string) => ({ deviceId: "cam", trackName, mid, generation: 1 });
+    await subscribed(setup, [sub("video_track_a", "1"), sub("video_track_b", "2"), sub("audio_track", "3")]);
+    const trackOf = (mid: string) => setup.pc.transceivers.find((transceiver) => transceiver.mid === mid)!.receiver.track;
+    const nameOf = (mid: string) => setup.room.trackName(trackOf(mid));
+    check(nameOf("1") === "video_track_a" && nameOf("2") === "video_track_b" && nameOf("3") === "audio_track", "named by the subscription of its mid");
+    check(setup.room.trackName({} as MediaStreamTrack) === undefined, "not set for another track");
+
+    let streams = 0;
+    let lists = 0;
+    const report = setup.room.onDevices!;
+    setup.room.onStream = () => streams++;
+    setup.room.onDevices = (list) => {
+      lists++;
+      report(list);
+    };
+    const first = setup.devices()[0].stream;
+    // An SFU offer regroups the tracks without reporting the list by itself.
+    setup.ws.receive({ offer: { sdp: "sfu-offer", tracks: [sub("video_track_a", "1"), sub("video_track_b", "2"), sub("audio_track", "3")] } });
+    await flush();
+    check(setup.devices()[0].stream === first && streams === 0 && lists === 0, "the same tracks: the same stream, nothing reported");
+
+    // The same transceiver, now for another camera.
+    setup.ws.receive({ offer: { sdp: "sfu-offer", tracks: [sub("video_track_c", "1"), sub("video_track_b", "2"), sub("audio_track", "3")] } });
+    await flush();
+    check(nameOf("1") === "video_track_c", "a new name on the same track");
+    check(setup.devices()[0].stream === first && streams === 0 && lists === 1, "the same stream, and onDevices once");
+
+    setup.ws.receive({ subscribed: { tracks: [sub("video_track_c", "1"), sub("audio_track", "3")] } });
+    await flush();
+    const fewer = setup.devices()[0].stream;
+    check(fewer !== first && fewer?.getTracks().length === 2 && streams === 1, "a track that goes: a new stream and onStream");
+    check(nameOf("2") === undefined, "and its name goes");
+
+    setup.room.disconnect();
+    check(nameOf("1") === undefined && nameOf("3") === undefined, "none after disconnect");
+  }
 }
 
 main().then(() => {
