@@ -63,6 +63,16 @@ With `microphone` (the default), the room publishes your microphone and pulls ev
 - The room's devices play your voice too, unless they run with `--no-audio`.
 - A room takes 10 microphones by default. Past that, `onError` gets `microphone_limit`, and you only listen.
 
+## Track names
+
+### trackName
+
+`.trackName(track: MediaStreamTrack): string | undefined`
+
+The name the device gave a track of its `stream`, such as `video_track`. For any other track, it gives `undefined`.
+
+If only a name changes, `onDevices` is called, and the `stream` stays the same.
+
 ## onError
 
 Next to the [codes of every connection](connection.md#onerror), the codes are the worker's error codes in lower case, such as `not_controller`, plus these:
@@ -81,7 +91,7 @@ Next to the [codes of every connection](connection.md#onerror), the codes are th
 | state | `string` | `offline`, `sleeping`, `waking` or `live`. |
 | generation | `number` | Counts the device's streams. It changes when the device starts to stream again or restarts. |
 | tracks | `string[]` | The names of the device's tracks. Set only while `live`. |
-| stream | `MediaStream` | The device's video and audio. Set soon after the device is `live`. A new stream comes only when the tracks change. |
+| stream | `MediaStream` | The device's video and audio. Set soon after the device is `live`. A new stream comes only when the tracks change. [trackName](#trackname) gives each track's name. |
 | error | `string` | Why the device does not play, such as `wake_timeout` or `viewer_limit`. |
 | ipc | `boolean` | The device streams with `_lossy` and `_reliable`. |
 | control | `RoomControl` | Who controls the device. See below. |

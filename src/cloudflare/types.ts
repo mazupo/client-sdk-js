@@ -67,7 +67,7 @@ export interface RoomDevice {
   generation: number;
   /** Track names. Set only while live. */
   tracks: string[];
-  /** The device's video and audio once subscribed. A new MediaStream only when its tracks change. */
+  /** The device's video and audio once subscribed. A new MediaStream only when its tracks change. Names: `trackName()`. */
   stream?: MediaStream;
   /** Why the device is not playing, e.g. `wake_timeout`, or `viewer_limit` for this publication. */
   error?: string;
