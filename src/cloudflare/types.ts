@@ -5,7 +5,7 @@ export interface CloudflareRoomOptions extends SfuRoomOptions {
   /** The worker's API URL, ending in `/sfu`. The token comes from `POST {apiUrl}/token`. */
   apiUrl: string;
 
-  /** The worker's viewer public key. */
+  /** A viewer key, from the Connect page of Mazupo Cloud. */
   apiKey: string;
 
   /** Open each live device's `_lossy` and `_reliable`, to get its messages and take control. Fixed per connection. */

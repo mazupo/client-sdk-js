@@ -41,7 +41,7 @@ export class TokenError extends Error {
   }
 }
 
-/** Trades the viewer public key for an access token. */
+/** Trades the viewer key for an access token. */
 export async function requestToken(apiUrl: string, apiKey: string, body: TokenBody): Promise<TokenResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TOKEN_TIMEOUT_MS);

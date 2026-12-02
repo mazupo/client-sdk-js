@@ -1,16 +1,13 @@
 # Cloudflare Realtime
 
-Use `CloudflareRoom` to watch every device in a room through Cloudflare Realtime SFU. A worker that the maintainer hosts on Cloudflare gives out access tokens and wakes the devices. The browser only needs the viewer public key. Rooms of your own come with a [sponsor tier](https://mazupo.com/docs/pi-webrtc/sponsors#tiers). Try the free test server below first.
+Use `CloudflareRoom` to watch every device in a room on [Mazupo Cloud](https://cloud.mazupo.com). A device streams only while someone watches its room.
 
-A device streams only while someone watches its room.
+## Get a viewer key
 
-## Free test server
+1. Add your device to Mazupo Cloud. See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime).
+2. On **Connect**, select **Create viewer key**, and pick its rooms.
 
-| API URL | Viewer public key |
-| --- | --- |
-| `https://api.mazupo.com/sfu` | `-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo` |
-
-Start a device on the same server first. See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime). The server is shared, so use a room name nobody else uses.
+A viewer key can watch and control its rooms, so do not put it in a public page. To show a room to other people, use a share link.
 
 ## Watch a room
 
@@ -19,7 +16,7 @@ import { CloudflareRoom } from '@mazupo/client';
 
 const room = new CloudflareRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
-  apiKey: '-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo',
+  apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
 });
 
@@ -107,7 +104,7 @@ Only the viewer that controls a device can send to it. Others wait in line.
 ```javascript
 const room = new CloudflareRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
-  apiKey: '-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo',
+  apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
   ipc: true,
 });
@@ -190,7 +187,7 @@ if (!viewerId) {
 
 const room = new CloudflareRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
-  apiKey: '-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo',
+  apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
   viewerId,
 });

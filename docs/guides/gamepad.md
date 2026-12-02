@@ -47,7 +47,7 @@ import { CloudflareRoom } from '@mazupo/client';
 
 const room = new CloudflareRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
-  apiKey: '-706d13ForZLHmv6FwARf9ZgEEfO78AattyxWhNoHFo',
+  apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
   ipc: true,
 });
