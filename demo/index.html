@@ -54,7 +54,8 @@
 
     <hr>
 
-    <div id="cfTiles"></div>
+    <div id="cfTiles" style="display: flex; flex-wrap: wrap; gap: 8px"></div>
+    <p id="cfStatus"></p>
     <div>
       <label>API url: <input type="text" id="apiUrl" placeholder="cf-sfu-worker API URL"
           value="https://api.mazupo.com/sfu"></label><br>
@@ -129,39 +130,64 @@
     // Cloudflare demo
     // ===============
     let cfTiles = document.getElementById('cfTiles');
+    let cfStatus = document.getElementById('cfStatus');
     let cfRoom = null;
 
-    window.joinRoom = function joinRoom() {
-      cfRoom = new CloudflareRoom({
-        apiUrl: document.getElementById('apiUrl').value,
-        apiKey: document.getElementById('apiKey').value,
-        roomId: document.getElementById('cfRoom').value,
+    // A tile for one video track, with the name the device gave it.
+    function addTile(id, track) {
+      const figure = Object.assign(document.createElement('figure'), { id, style: 'margin: 0' });
+      const video = Object.assign(document.createElement('video'), {
+        autoplay: true, playsInline: true, muted: true, controls: true, width: 480,
+        srcObject: new MediaStream([track]),
       });
-      // One video for each device in the room.
+      figure.append(video, document.createElement('figcaption'));
+      cfTiles.append(figure);
+      return figure;
+    }
+
+    window.joinRoom = function joinRoom() {
+      const apiUrl = document.getElementById('apiUrl').value.trim();
+      // The browser blocks an https page from an http address before the request leaves.
+      if (location.protocol === 'https:' && apiUrl.startsWith('http:')) {
+        cfStatus.textContent = 'This page is https, so the browser blocks an http API URL. To try a server on your own network, open this demo over http: in client-sdk-js, run "npx serve -l 8000 demo" and open http://localhost:8000.';
+        return;
+      }
+      cfRoom?.disconnect();
+      cfTiles.replaceChildren();
+      cfRoom = new CloudflareRoom({
+        apiUrl,
+        apiKey: document.getElementById('apiKey').value.trim(),
+        roomId: document.getElementById('cfRoom').value.trim(),
+      });
+      // One tile for each video track, so a device with two cameras shows both.
       cfRoom.onDevices = (devices) => {
+        const keep = new Set();
         for (const device of devices) {
-          let video = document.getElementById(`cf-${device.deviceId}`);
-          if (!video) {
-            video = Object.assign(document.createElement('video'), {
-              id: `cf-${device.deviceId}`, autoplay: true, playsInline: true, muted: true, controls: true,
-            });
-            cfTiles.append(video);
+          for (const track of device.stream?.getVideoTracks() ?? []) {
+            const id = `cf-${track.id}`;
+            keep.add(id);
+            const tile = document.getElementById(id) ?? addTile(id, track);
+            tile.querySelector('figcaption').textContent = `${device.deviceId}: ${cfRoom.trackName(track) ?? 'video'}`;
           }
-          if (video.srcObject !== (device.stream ?? null)) {
-            video.srcObject = device.stream ?? null;
-          }
-          video.title = `${device.deviceId}: ${device.state}`;
         }
+        for (const tile of cfTiles.querySelectorAll('figure')) {
+          if (!keep.has(tile.id)) tile.remove();
+        }
+        cfStatus.textContent = devices.length ? devices.map((d) => `${d.deviceId}: ${d.state}`).join(' · ') : 'No devices in this room yet.';
       };
       cfRoom.onError = (err) => {
         console.error(err.code, err.message);
+        cfStatus.textContent = `${err.code}: ${err.message}`;
       };
+      cfStatus.textContent = 'Connecting…';
       cfRoom.connect();
     };
 
     window.leaveRoom = function leaveRoom() {
       cfRoom?.disconnect();
+      cfRoom = null;
       cfTiles.replaceChildren();
+      cfStatus.textContent = '';
     };
   </script>
 </body>
