@@ -10,118 +10,98 @@
     <img src="https://img.shields.io/github/v/tag/mazupo/client-sdk-js?filter=v*&label=release&color=blue" alt="Release">
 </p>
 
-Web and React Native client for [pi-webrtc](https://github.com/mazupo/pi-webrtc), with TypeScript typings and support for low-latency WebRTC streaming, P2P, SFU, DataChannel control, snapshots, gamepad input, and file transfer.
+Web and React Native client for [pi-webrtc](https://github.com/mazupo/pi-webrtc) and [Mazupo Cloud](https://mazupo.com/cloud), with TypeScript typings and support for low-latency WebRTC streaming, P2P, SFU, DataChannel control, snapshots, gamepad input, and file transfer.
 
-- Live demo: [mazupo.github.io/client-sdk-js/demo](https://mazupo.github.io/client-sdk-js/demo/)
+- Live demo: [mazupo.github.io/client-sdk-js/demo](https://mazupo.github.io/client-sdk-js/demo/) (enter a viewer key)
 - Demo source: [demo/index.html](demo/index.html)
+- Docs: [mazupo.com/docs/client-sdk-js](https://mazupo.com/docs/client-sdk-js)
 
 ## Quick Start
 
-### For Web
+Watch your Mazupo Cloud room in your own web page.
 
-```bash
-npm install @mazupo/client
-```
+1. In [Mazupo Cloud](https://cloud.mazupo.com), open **Connect** and create a viewer key.
 
-```html
-<video id="videoElement" autoplay playsinline controls></video>
-<script type="module">
-  import { MqttCamera } from '@mazupo/client';
+2. Create a project:
 
-  const videoRef = document.getElementById('videoElement');
-  const camera = new MqttCamera({
-    deviceId: 'your-device-id',
-    host: 'your.mqtt.cloud',
-    port: 8084,
-    username: 'hakunamatata',
-    password: 'Wonderful',
-    stunUrls: ['stun:stun1.l.google.com:19302'],
-  });
+   ```bash
+   npm create vite@latest my-robot-app -- --template vanilla --no-interactive
+   cd my-robot-app
+   npm install @mazupo/client
+   ```
 
-  camera.onStream = (stream) => {
-    videoRef.srcObject = stream ?? null;
-  };
+3. `.env.local`:
 
-  camera.connect();
-</script>
-```
+   ```bash
+   VITE_MAZUPO_VIEWER_KEY=your-viewer-key
+   ```
 
-`deviceId` has to match the `--uid` the device was started with, and the MQTT settings are the
-broker both sides talk to. To watch a room of devices instead, use `LiveKitRoom` or
-`CloudflareRoom`: see [the API reference](docs/reference/README.md).
+4. `src/main.js`:
 
-### For React Native
+   ```javascript
+   import { CloudflareRoom } from '@mazupo/client';
 
-Install and configure [react-native-webrtc](https://github.com/react-native-webrtc/react-native-webrtc), then install `@mazupo/client`:
+   const room = new CloudflareRoom({
+     apiUrl: 'https://api.mazupo.com/sfu',
+     apiKey: import.meta.env.VITE_MAZUPO_VIEWER_KEY,
+     roomId: 'yard', // your room
+   });
 
-```bash
-npm install react-native-webrtc @mazupo/client
-```
+   const app = document.querySelector('#app');
 
-`registerGlobals()` has to run once at app startup, before any `MqttCamera` is created:
+   // Called with every device in the room, after each change.
+   room.onDevices = (devices) => {
+     for (const device of devices) {
+       let video = document.getElementById(device.deviceId);
+       if (!video) {
+         video = document.createElement('video');
+         video.id = device.deviceId;
+         video.autoplay = true;
+         video.playsInline = true;
+         video.muted = true;
+         video.width = 640;
+         app.append(video);
+       }
+       if (video.srcObject !== (device.stream ?? null)) {
+         video.srcObject = device.stream ?? null;
+       }
+     }
+   };
 
-```tsx
-import React, { useEffect, useState } from 'react';
-import { RTCView, registerGlobals } from 'react-native-webrtc';
-import { MqttCamera, RNMediaStream } from '@mazupo/client';
+   room.onError = (error) => console.error(error.code, error.message);
 
-registerGlobals();
+   room.connect();
+   ```
 
-export default function App() {
-  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+5. `npm run dev`
 
-  useEffect(() => {
-    const camera = new MqttCamera({
-      deviceId: 'your-device-id',
-      host: 'your.mqtt.cloud',
-      port: 8084,
-      username: 'hakunamatata',
-      password: 'Wonderful',
-      stunUrls: ['stun:stun1.l.google.com:19302'],
-    });
+Anyone who opens the page can read the key. Keep the page private, or use a share link.
 
-    camera.onStream = (stream) => {
-      setStreamUrl((stream as RNMediaStream).toURL());
-    };
-
-    camera.connect();
-
-    return () => {
-      camera.disconnect();
-    };
-  }, []);
-
-  if (!streamUrl) {
-    return null;
-  }
-
-  return <RTCView streamURL={streamUrl} style={{ flex: 1 }} />;
-}
-```
+- Peer to peer without Mazupo Cloud, or React Native: see [MQTT](docs/guides/mqtt.md).
+- AI assistant: give it the [Quick Start as Markdown](https://mazupo.com/llms.mdx/docs/client-sdk-js/quick-start/content.md), or [all the docs](https://mazupo.com/llms-full.txt).
 
 ## Documentation
 
 📚 **[Full documentation](https://mazupo.com/docs/client-sdk-js)**, also readable in [docs/](docs/README.md).
 
-- [Getting Started](docs/getting-started/README.md): the first video, on the web or in React Native.
+- [Quick Start](docs/quick-start.md): watch a Mazupo Cloud room in your own page.
 - [Guides](docs/guides/README.md): one complete example for each task.
-- [API Reference](docs/reference/README.md): `MqttCamera`, `LiveKitRoom`, `CloudflareRoom`, DataChannels and the gamepad.
+- [API Reference](docs/reference/README.md): `CloudflareRoom`, `MqttCamera`, `LiveKitRoom`, DataChannels and the gamepad.
 - [Migrating from 3.x](docs/migrating-from-3x.md): `PiCamera` became `MqttCamera` and `LiveKitRoom`, and Cloudflare Realtime moved to `CloudflareRoom`.
 - [Migrating from 2.x](docs/migrating-from-2x.md): renamed exports, the new wire protocol, and what it means for your device.
 
 ## Examples
 
-- [Live video in a browser](docs/getting-started/web.md): the full HTML page behind the Quick Start above.
-- [Live video in React Native](docs/getting-started/react-native.md): `RTCView` with `registerGlobals()`.
+- [Watch a room through Cloudflare Realtime](docs/guides/cloudflare.md): every device in a room, with nothing to host, and control one of them.
+- [Watch one device over MQTT](docs/guides/mqtt.md): peer to peer, in a web page or in React Native.
+- [Watch a LiveKit room](docs/guides/livekit.md): many viewers, one uplink.
 - [Trade buffering for latency](docs/guides/latency.md): `jitterBufferTarget` and how to measure it.
 - [Cap the bitrate](docs/guides/bandwidth.md): `maxBitrate` for small tiles and metered links.
-- [Take a snapshot](docs/guides/snapshots.md): a still image over the command DataChannel, with no video stream.
-- [Send and receive IPC messages](docs/guides/ipc-messages.md): talk to a process on the device.
 - [Drive a device with a gamepad](docs/guides/gamepad.md): read a controller and send each reading to the device, in JavaScript or React.
+- [Send and receive IPC messages](docs/guides/ipc-messages.md): talk to a process on the device.
+- [Take a snapshot](docs/guides/snapshots.md): a still image over the command DataChannel, with no video stream.
 - [Start and stop recording, and download a file](docs/guides/recording.md): drive the device's on-demand recorder.
 - [Adjust camera controls](docs/guides/camera-controls.md): brightness, contrast, and the rest of `CameraControlId`.
-- [Watch a LiveKit room](docs/guides/livekit.md): many viewers, one uplink.
-- [Watch a room through Cloudflare Realtime](docs/guides/cloudflare.md): every device in a room, with nothing to host, and control one of them.
 
 # License
 

@@ -2,6 +2,8 @@
 
 Use `CloudflareRoom` to watch every device in a room on [Mazupo Cloud](https://cloud.mazupo.com). A device streams only while someone watches its room.
 
+New here? Start with the [Quick Start](../quick-start.md).
+
 ## Get a viewer key
 
 1. Add your device to Mazupo Cloud. See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime).
