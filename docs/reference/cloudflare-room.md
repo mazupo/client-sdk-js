@@ -61,6 +61,7 @@ With `microphone` (the default), the room publishes your microphone and pulls ev
 - Each other viewer's voice is the `stream` of its `RoomViewerInfo`. Play it in an `<audio>` element.
 - `toggleSpeaker(false)` silences everyone, devices included.
 - The room's devices play your voice too, unless they run with `--no-audio`.
+- Without a microphone, or if the user says no, you only listen. The console says why, as a debug message.
 - A room takes 10 microphones by default. Past that, `onError` gets `microphone_limit`, and you only listen.
 
 ## Track names
@@ -80,7 +81,6 @@ Next to the [codes of every connection](connection.md#onerror), the codes are th
 - `token`: the token request failed. A refused request, such as a wrong `apiKey`, closes the room. Otherwise the room tries again.
 - `replaced`: a copy of this tab took over. The room closes.
 - `viewer_id_in_use`: someone else in the room uses this `viewerId`. The room closes.
-- `microphone`: the browser did not give the microphone. You only listen.
 - `microphone_limit`: the room already has the most microphones. You only listen.
 
 ## RoomDevice

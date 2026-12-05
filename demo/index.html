@@ -1,194 +1,174 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
-  <meta content="text/html; charset=utf-8" http-equiv="Content-Type">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>@mazupo/client demo</title>
+  <style>
+    :root { --bg: #0a0a0b; --panel: #121214; --line: #26262b; --text: #e9e9ec; --muted: #8b8b93; --brand: #e87c1a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+    main { max-width: 1100px; margin: 0 auto; padding: 32px 20px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    a { color: var(--text); }
+    .muted { margin: 2px 0 0; color: var(--muted); }
+    form { margin-top: 20px; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+    .tabs { display: inline-flex; padding: 3px; gap: 2px; background: #0f0f11; border: 1px solid var(--line); border-radius: 999px; }
+    .tabs button { padding: 5px 14px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+    .tabs button[aria-pressed="true"] { background: #232328; color: var(--text); }
+    fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin: 14px 0 0; padding: 0; border: 0; }
+    fieldset[hidden] { display: none; }
+    label { display: grid; gap: 4px; color: var(--muted); font-size: 12.5px; }
+    input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #0f0f11; color: var(--text); font: inherit; }
+    input:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
+    .actions { display: flex; gap: 8px; margin-top: 14px; }
+    .actions button { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+    .actions button[type="submit"] { border-color: var(--brand); background: var(--brand); color: #111; }
+    #status { min-height: 1.5em; margin: 14px 0 0; color: var(--muted); }
+    #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-top: 12px; }
+    .tile { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #000; }
+    .tile video { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .tile span { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: rgb(0 0 0 / 60%); font-size: 12px; }
+    .tile span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #3fb950; }
+  </style>
 </head>
 
 <body>
-  <div>
-    <div>
-      <video id="videoElement" controls autoplay playsinline>
-        Your browser doesn't support HTML5 video.
-      </video>
-    </div>
-    <div>
-      <label>Device UID: <input type="text" id="uid" placeholder="Device UID"></label><br>
-      <label>MQTT Host: <input type="text" id="mqttHost" placeholder="MQTT Host"></label><br>
-      <label>MQTT Path: <input type="text" id="mqttPath" placeholder="MQTT Path" value="/mqtt"></label><br>
-      <label>MQTT Port: <input type="number" id="mqttPort" placeholder="MQTT Port" value="8084"></label><br>
-      <label>MQTT Username: <input type="text" id="mqttUsername" placeholder="MQTT Username"></label><br>
-      <label>MQTT Password: <input type="password" id="mqttPassword" placeholder="MQTT Password"></label><br>
-    </div>
-    <div>
-      <button onclick="start()">Start</button>
-      <button onclick="stop()">Stop</button>
-    </div>
-    <div>
-      <label>Jitter buffer target:
-        <input type="range" id="jitterBufferTarget" min="0" max="500" step="10" value="0"
-          oninput="setJitterBufferTarget(this.value)">
-        <span id="jitterBufferTargetValue">0</span> ms
-      </label>
-    </div>
+  <main>
+    <h1>My robot app</h1>
+    <p class="muted">A demo of <a href="https://www.npmjs.com/package/@mazupo/client">@mazupo/client</a>. Copy this page to start your own.</p>
 
-    <hr>
+    <form id="form">
+      <div class="tabs">
+        <button type="button" data-tab="cloud" aria-pressed="true">Mazupo Cloud</button>
+        <button type="button" data-tab="mqtt" aria-pressed="false">MQTT</button>
+        <button type="button" data-tab="livekit" aria-pressed="false">LiveKit</button>
+      </div>
+      <fieldset data-for="cloud">
+        <label>Viewer key <input id="apiKey" placeholder="From Mazupo Cloud's Connect page"></label>
+        <label>Room <input id="roomId" placeholder="e.g. yard"></label>
+      </fieldset>
+      <fieldset data-for="mqtt" hidden>
+        <label>Device ID <input id="deviceId" placeholder="The device's uid"></label>
+        <label>Host <input id="host" placeholder="xxxx.emqxsl.com"></label>
+        <label>Port <input id="port" type="number" value="8084"></label>
+        <label>Path <input id="path" value="/mqtt"></label>
+        <label>Username <input id="username"></label>
+        <label>Password <input id="password" type="password"></label>
+      </fieldset>
+      <fieldset data-for="livekit" hidden>
+        <label>URL <input id="livekitUrl" value="wss://api.mazupo.com"></label>
+        <label>Key <input id="livekitKey" value="APIWnQTs4tmUZvA"></label>
+        <label>Room <input id="livekitRoom" value="my-first-room"></label>
+      </fieldset>
+      <div class="actions">
+        <button type="submit">Connect</button>
+        <button type="button" id="disconnect">Disconnect</button>
+      </div>
+    </form>
 
-    <div>
-      <video id="sfuVideoElement" controls autoplay playsinline>
-        Your browser doesn't support HTML5 video.
-      </video>
-    </div>
-    <div>
-      <label>LiveKit url: <input type="text" id="livekitUrl" placeholder="LiveKit relay URL"
-          value="wss://api.mazupo.com"></label><br>
-      <label>LiveKit key: <input type="text" id="livekitKey" placeholder="LiveKit Key"
-          value="APIWnQTs4tmUZvA"></label><br>
-      <label>Room: <input type="text" id="livekitRoom" placeholder="Room Id" value="my-first-room"></label><br>
-    </div>
-    <div>
-      <button onclick="join()">Join</button>
-      <button onclick="leave()">Leave</button>
-    </div>
-
-    <hr>
-
-    <div id="cfTiles" style="display: flex; flex-wrap: wrap; gap: 8px"></div>
-    <p id="cfStatus"></p>
-    <div>
-      <label>API url: <input type="text" id="apiUrl" placeholder="cf-sfu-worker API URL"
-          value="https://api.mazupo.com/sfu"></label><br>
-      <label>Viewer key: <input type="text" id="apiKey" placeholder="From Mazupo Cloud's Connect page"></label><br>
-      <label>Room: <input type="text" id="cfRoom" placeholder="Room"></label><br>
-    </div>
-    <div>
-      <button onclick="joinRoom()">Join room</button>
-      <button onclick="leaveRoom()">Leave room</button>
-    </div>
-  </div>
+    <p id="status"></p>
+    <div id="tiles"></div>
+  </main>
 
   <script type="module">
     import { CloudflareRoom, LiveKitRoom, MqttCamera } from 'https://cdn.jsdelivr.net/npm/@mazupo/client@4/dist/index.esm.js';
 
-    let videoRef = document.getElementById('videoElement');
-    let conn = null;
+    const value = (id) => document.getElementById(id).value.trim();
+    const tiles = document.getElementById('tiles');
+    const status = document.getElementById('status');
+    let tab = 'cloud';
+    let connection = null;
 
-    window.start = function start() {
-      conn = new MqttCamera({
-        deviceId: document.getElementById('uid').value,
-        host: document.getElementById('mqttHost').value,
-        path: document.getElementById('mqttPath').value,
-        port: parseInt(document.getElementById('mqttPort').value),
-        username: document.getElementById('mqttUsername').value,
-        password: document.getElementById('mqttPassword').value,
-        stunUrls: ["stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"],
-        jitterBufferTarget: Number(document.getElementById('jitterBufferTarget').value),
-      });
-      conn.onStream = (stream) => {
-        videoRef.srcObject = stream;
-      };
-      conn.connect();
+    // Each tab makes its connection and calls showVideos with every camera it has.
+    const connect = {
+      cloud() {
+        const room = new CloudflareRoom({ apiUrl: 'https://api.mazupo.com/sfu', apiKey: value('apiKey'), roomId: value('roomId') });
+        room.onDevices = (devices) => {
+          // A tile for each video track, so a device with two cameras shows both.
+          showVideos(devices.flatMap((device) => (device.stream?.getVideoTracks() ?? []).map((track) => ({
+            id: track.id,
+            label: device.deviceId,
+            stream: () => new MediaStream([track]),
+          }))));
+        };
+        return room;
+      },
+      mqtt() {
+        const camera = new MqttCamera({
+          deviceId: value('deviceId'),
+          host: value('host'),
+          port: Number(value('port')),
+          path: value('path'),
+          username: value('username'),
+          password: value('password'),
+          stunUrls: ['stun:stun.l.google.com:19302'],
+        });
+        const streams = new Map();
+        camera.onStream = (stream, id) => {
+          streams.set(id, stream);
+          showVideos([...streams].map(([id, stream]) => ({ id, label: value('deviceId'), stream: () => stream })));
+        };
+        return camera;
+      },
+      livekit() {
+        const room = new LiveKitRoom({ url: value('livekitUrl'), apiKey: value('livekitKey'), roomId: value('livekitRoom') });
+        room.onDevices = (devices) => {
+          showVideos(devices.filter((device) => device.stream).map((device) => ({
+            id: `${device.deviceId}-${device.stream.id}`,
+            label: device.deviceId,
+            stream: () => device.stream,
+          })));
+        };
+        return room;
+      },
     };
 
-    window.stop = function stop() {
-      conn?.disconnect();
-    };
-
-    window.setJitterBufferTarget = function setJitterBufferTarget(value) {
-      const target = Number(value);
-      document.getElementById('jitterBufferTargetValue').textContent = target;
-      if (conn) {
-        conn.setJitterBufferTarget(target);
+    // Keeps one tile for each { id, label, stream }, and removes the rest.
+    function showVideos(videos) {
+      status.textContent = videos.length ? '' : 'Waiting for video…';
+      const ids = new Set(videos.map((video) => `tile-${video.id}`));
+      for (const tile of tiles.querySelectorAll('.tile')) if (!ids.has(tile.id)) tile.remove();
+      for (const { id, label, stream } of videos) {
+        if (document.getElementById(`tile-${id}`)) continue;
+        const tile = Object.assign(document.createElement('div'), { id: `tile-${id}`, className: 'tile' });
+        const video = Object.assign(document.createElement('video'), { autoplay: true, playsInline: true, muted: true, srcObject: stream() });
+        tile.append(video, Object.assign(document.createElement('span'), { textContent: label }));
+        tiles.append(tile);
       }
-    };
-
-    // ========
-    // LiveKit demo 
-    // ========
-    let sfuVideoRef = document.getElementById('sfuVideoElement');
-    let sfuConn = null;
-
-    window.join = function join() {
-      sfuConn = new LiveKitRoom({
-        url: document.getElementById('livekitUrl').value,
-        apiKey: document.getElementById('livekitKey').value,
-        roomId: document.getElementById('livekitRoom').value,
-      });
-      // Shows the first device in the room.
-      sfuConn.onDevices = (devices) => {
-        sfuVideoRef.srcObject = devices[0]?.stream ?? null;
-      };
-      sfuConn.connect();
-    };
-
-    window.leave = function leave() {
-      sfuConn?.disconnect();
-    };
-
-    // ===============
-    // Cloudflare demo
-    // ===============
-    let cfTiles = document.getElementById('cfTiles');
-    let cfStatus = document.getElementById('cfStatus');
-    let cfRoom = null;
-
-    // A tile for one video track, with the name the device gave it.
-    function addTile(id, track) {
-      const figure = Object.assign(document.createElement('figure'), { id, style: 'margin: 0' });
-      const video = Object.assign(document.createElement('video'), {
-        autoplay: true, playsInline: true, muted: true, controls: true, width: 480,
-        srcObject: new MediaStream([track]),
-      });
-      figure.append(video, document.createElement('figcaption'));
-      cfTiles.append(figure);
-      return figure;
     }
 
-    window.joinRoom = function joinRoom() {
-      const apiUrl = document.getElementById('apiUrl').value.trim();
-      // The browser blocks an https page from an http address before the request leaves.
-      if (location.protocol === 'https:' && apiUrl.startsWith('http:')) {
-        cfStatus.textContent = 'This page is https, so the browser blocks an http API URL. To try a server on your own network, open this demo over http: in client-sdk-js, run "npx serve -l 8000 demo" and open http://localhost:8000.';
-        return;
-      }
-      cfRoom?.disconnect();
-      cfTiles.replaceChildren();
-      cfRoom = new CloudflareRoom({
-        apiUrl,
-        apiKey: document.getElementById('apiKey').value.trim(),
-        roomId: document.getElementById('cfRoom').value.trim(),
-      });
-      // One tile for each video track, so a device with two cameras shows both.
-      cfRoom.onDevices = (devices) => {
-        const keep = new Set();
-        for (const device of devices) {
-          for (const track of device.stream?.getVideoTracks() ?? []) {
-            const id = `cf-${track.id}`;
-            keep.add(id);
-            const tile = document.getElementById(id) ?? addTile(id, track);
-            tile.querySelector('figcaption').textContent = `${device.deviceId}: ${cfRoom.trackName(track) ?? 'video'}`;
-          }
-        }
-        for (const tile of cfTiles.querySelectorAll('figure')) {
-          if (!keep.has(tile.id)) tile.remove();
-        }
-        cfStatus.textContent = devices.length ? devices.map((d) => `${d.deviceId}: ${d.state}`).join(' · ') : 'No devices in this room yet.';
-      };
-      cfRoom.onError = (err) => {
-        console.error(err.code, err.message);
-        cfStatus.textContent = `${err.code}: ${err.message}`;
-      };
-      cfStatus.textContent = 'Connecting…';
-      cfRoom.connect();
+    function stop() {
+      if (!connection) return;
+      // A closing connection still calls back once; it must not touch the next one's tiles.
+      connection.onDevices = connection.onStream = connection.onError = undefined;
+      connection.disconnect();
+      connection = null;
+      tiles.replaceChildren();
+    }
+
+    document.getElementById('form').onsubmit = (event) => {
+      event.preventDefault();
+      stop();
+      connection = connect[tab]();
+      connection.onError = (error) => (status.textContent = `${error.code}: ${error.message}`);
+      status.textContent = 'Connecting…';
+      connection.connect();
     };
 
-    window.leaveRoom = function leaveRoom() {
-      cfRoom?.disconnect();
-      cfRoom = null;
-      cfTiles.replaceChildren();
-      cfStatus.textContent = '';
+    document.getElementById('disconnect').onclick = () => {
+      stop();
+      status.textContent = '';
     };
+
+    for (const button of document.querySelectorAll('[data-tab]')) {
+      button.onclick = () => {
+        tab = button.dataset.tab;
+        for (const other of document.querySelectorAll('[data-tab]')) other.setAttribute('aria-pressed', String(other === button));
+        for (const fields of document.querySelectorAll('[data-for]')) fields.hidden = fields.dataset.for !== tab;
+      };
+    }
   </script>
 </body>
 
