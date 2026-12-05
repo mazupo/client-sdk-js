@@ -54,7 +54,6 @@ Every connection takes these, next to its own options.
 | `reconnect_failed` | The connection dropped and did not come back. The connection closes. |
 | `signaling` | `MqttCamera`: the broker refused something, such as the topic subscription. |
 | `left` | `LiveKitRoom`: LiveKit ended the session. The connection closes. |
-| `microphone` | A room could not get the microphone, for example because the user said no. You can still listen. |
 | `microphone_limit` | `CloudflareRoom`: the room already has the most microphones. You can still listen. |
 | `token`, `replaced`, `viewer_id_in_use`, and the worker's codes | `CloudflareRoom`. See [onError there](cloudflare-room.md#onerror). |
 

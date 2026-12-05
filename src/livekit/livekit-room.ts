@@ -109,7 +109,8 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
         } catch (err) {
           announce = false;
           if (this.publisher === publisher) {
-            this.emitError({ code: 'microphone', message: `No microphone, so you can only listen: ${err instanceof Error ? err.message : String(err)}` });
+            // Not an error: a viewer without a microphone still watches.
+            console.debug(`LiveKitRoom: no microphone, so this viewer only listens: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
         if (this.publisher !== publisher) {
