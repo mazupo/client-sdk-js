@@ -48,7 +48,7 @@ A participant whose video arrives is a device. Everyone else is a viewer. A devi
 
 ## Voice
 
-With `microphone` (the default), you publish your microphone into the room, muted until `toggleMic()`. LiveKit sends you everyone else's. A viewer's voice is the `stream` of its `LiveKitViewer`.
+With `microphone` (the default), you publish your microphone into the room, muted until `toggleMic()`. LiveKit sends you everyone else's. A viewer's voice is the `stream` of its `LiveKitViewer`. Without a microphone, you only listen, and the console says why as a debug message.
 
 Two limits, because of the relay:
 

@@ -960,13 +960,13 @@ async function main() {
     setup.room.disconnect();
   }
 
-  console.log("[25] no microphone from the browser: onError, and the room goes on");
+  console.log("[25] no microphone from the browser: no onError, and the room goes on");
   {
     reset();
     micResult = "deny";
     const setup = await joinedRoom([device("cam", LIVE, 1)], { microphone: true });
     await flush();
-    check(setup.errors.some((error) => error.code === "microphone"), "onError microphone");
+    check(setup.errors.length === 0, "no onError: it only listens");
     check(micOffers(setup.ws).length === 0, "nothing offered");
     check(setup.ws.requests("subscribe").length === 1, "the device is still subscribed");
     micResult = "grant";
