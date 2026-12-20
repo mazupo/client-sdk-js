@@ -29,6 +29,11 @@ export class PublisherPeer extends RtcPeer {
     console.debug("PublisherPeer created.");
   }
 
+  /** Sends an encoded Packet on `_reliable`, to `to` only. False if it is not open. */
+  send(packet: Uint8Array, to: string[]): boolean {
+    return this.sendOn(ChannelRole.Reliable, dataPacket(packet, 'reliable', to));
+  }
+
   sendText = (msg: string, mode: IpcMode = 'reliable') => {
     this.sendData(new TextEncoder().encode(msg), mode);
   }

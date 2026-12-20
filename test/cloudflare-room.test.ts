@@ -1163,7 +1163,179 @@ async function main() {
     setup.room.disconnect();
     check(nameOf("1") === undefined && nameOf("3") === undefined, "none after disconnect");
   }
+
+  console.log("[35] reply: asked for with take_control and opened alone; requests go on _reliable, answers come on reply");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true });
+    await subscribed(setup, [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }]);
+    const two = [
+      { label: "_lossy", id: 2 },
+      { label: "_reliable", id: 4 },
+    ];
+    const data = (channels: { label: string; id: number }[], canReply: boolean) =>
+      setup.ws.receive({ subscribed: { tracks: [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }], data: [{ deviceId: "cam", generation: 1, channels, canReply }] } });
+    data(two, false);
+    await flush();
+    const lossy = setup.pc.channel("_lossy")!;
+    const reliable = setup.pc.channel("_reliable")!;
+    lossy.open();
+    reliable.open();
+    check((await setup.room.snapshot("cam").catch((error) => error.code)) === "not_controller", "no requests before control");
+
+    setup.room.takeControl("cam");
+    check(setup.ws.requests("takeControl").at(-1)?.reply === true, "take_control asks for reply");
+    const me = { room: "lab-a", viewerId: "alice" };
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, handover: me }) });
+    data([...two, { label: "reply", id: 6 }], true);
+    await flush();
+    const reply = setup.pc.channel("reply")!;
+    check(reply.init.negotiated === true && reply.init.id === 6 && reply.init.ordered === true, "reply: negotiated id 6, ordered");
+    check(setup.pc.channel("_lossy") === lossy && setup.pc.channel("_reliable") === reliable && lossy.readyState === "open", "_lossy and _reliable stay as they were");
+    check(setup.ws.requests("controlReady").length === 0, "no control_ready while reply connects");
+    reply.open();
+    await flush();
+    check(setup.ws.requests("controlReady").at(-1)?.deviceId === "cam", "control_ready once reply is open");
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: me }) });
+    await flush();
+
+    const asked = setup.room.snapshot("cam");
+    const request = Packet.decode(reliable.sent.at(-1)!);
+    check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _reliable");
+    const answer = (body: Partial<Packet>) => reply.receive(Packet.encode(Packet.fromPartial(body)).finish());
+    answer({ requestId: request.requestId, stream: { streamId: "s1", header: { totalLength: 3, mimeType: "image/jpeg" } } });
+    answer({ stream: { streamId: "s1", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
+    answer({ stream: { streamId: "s1", trailer: { reason: "" } } });
+    check((await asked) === "data:image/jpeg;base64,AQID", "and its answer on reply resolves it");
+
+    setup.pc.setState("disconnected");
+    const beforeDrop = reliable.sent.length;
+    const waiting = setup.room.snapshot("cam").then(() => "resolved", (error) => error.code);
+    await advance(60_000);
+    check(reliable.sent.length === beforeDrop, "a request made while the PeerConnection is down waits, and does not time out");
+    setup.pc.setState("connected");
+    await flush();
+    check(reliable.sent.length === beforeDrop + 1, "it goes out once the PeerConnection is back");
+    const second = Packet.decode(reliable.sent.at(-1)!);
+    answer({ requestId: second.requestId, stream: { streamId: "s2", header: { totalLength: 3, mimeType: "image/jpeg" } } });
+    answer({ stream: { streamId: "s2", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
+    answer({ stream: { streamId: "s2", trailer: { reason: "" } } });
+    check((await waiting) === "resolved", "and its answer counts once it is back");
+
+    setup.room.releaseControl("cam");
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true }) });
+    data(two, false);
+    await flush();
+    check(reply.readyState === "closed" && lossy.readyState === "open" && reliable.readyState === "open", "releasing closes reply alone");
+    check((await setup.room.snapshot("cam").catch((error) => error.code)) === "not_controller", "and requests stop");
+    setup.room.disconnect();
+  }
+
+  console.log("[36] a device without reply: control still works for IPC, and requests fail with no_reply");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true });
+    await subscribed(setup, [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }]);
+    const two = [
+      { label: "_lossy", id: 2 },
+      { label: "_reliable", id: 4 },
+    ];
+    const data = (canReply: boolean) =>
+      setup.ws.receive({ subscribed: { tracks: [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }], data: [{ deviceId: "cam", generation: 1, channels: two, canReply }] } });
+    data(false);
+    await flush();
+    setup.pc.channel("_lossy")!.open();
+    setup.pc.channel("_reliable")!.open();
+    setup.room.takeControl("cam");
+    const me = { room: "lab-a", viewerId: "alice" };
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, handover: me }) });
+    data(true);
+    await flush();
+    check(setup.ws.requests("controlReady").at(-1)?.deviceId === "cam", "control_ready without reply, so a 4.x device can still be controlled");
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: me }) });
+    await flush();
+    check(setup.room.sendTextTo("cam", "hello") === true, "IPC goes");
+    check((await setup.room.snapshot("cam").catch((error) => error.code)) === "no_reply", "a request fails with no_reply, not not_controller");
+    setup.room.disconnect();
+  }
+
+  console.log("[37] a request waits while the socket reconnects, then fails with not_controller: control went with the socket");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true });
+    const tracks = [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }];
+    await subscribed(setup, tracks);
+    const two = [
+      { label: "_lossy", id: 2 },
+      { label: "_reliable", id: 4 },
+    ];
+    const data = (channels: { label: string; id: number }[], canReply: boolean) => ({ deviceId: "cam", generation: 1, channels, canReply });
+    setup.ws.receive({ subscribed: { tracks, data: [data(two, false)] } });
+    await flush();
+    setup.pc.channel("_lossy")!.open();
+    setup.pc.channel("_reliable")!.open();
+    setup.room.takeControl("cam");
+    const me = { room: "lab-a", viewerId: "alice" };
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, handover: me }) });
+    setup.ws.receive({ subscribed: { tracks, data: [data([...two, { label: "reply", id: 6 }], true)] } });
+    await flush();
+    const reply = setup.pc.channel("reply")!;
+    reply.open();
+    await flush();
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: me }) });
+    await flush();
+
+    let outcome = "";
+    void setup.room.snapshot("cam").then(() => "resolved", (error) => error.code).then((code) => (outcome = code));
+    // The worker takes control, and reply, away as soon as the socket drops.
+    setup.ws.drop(1006);
+    reply.close();
+    await advance(30_000);
+    check(outcome === "", "a request waits while the socket reconnects");
+    const ws2 = FakeWebSocket.all.at(-1)!;
+    ws2.open();
+    ws2.receive({ joined: { viewerId: "alice", room: "lab-a", resumed: true, devices: [device("cam", LIVE, 1, { dataChannels: true })], subscriptions: tracks, data: [data(two, false)] } });
+    await flush();
+    check(outcome === "not_controller", "then fails with not_controller at once, not no_reply");
+    setup.room.disconnect();
+  }
+
+  console.log("[38] losing control in the middle of a download fails it at once: its answers will not come");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true });
+    const tracks = [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }];
+    await subscribed(setup, tracks);
+    const three = [
+      { label: "_lossy", id: 2 },
+      { label: "_reliable", id: 4 },
+      { label: "reply", id: 6 },
+    ];
+    setup.ws.receive({ subscribed: { tracks, data: [{ deviceId: "cam", generation: 1, channels: three, canReply: true }] } });
+    await flush();
+    for (const { label } of three) {
+      setup.pc.channel(label)!.open();
+    }
+    const me = { room: "lab-a", viewerId: "alice" };
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: me }) });
+    await flush();
+
+    let outcome = "";
+    void setup.room.downloadFile("cam", "/rec/a.mp4").then(() => "resolved", (error) => error.code).then((code) => (outcome = code));
+    await flush();
+    check(setup.pc.channel("_reliable")!.sent.length > 0, "the download asks for its first parts");
+    setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: { room: "lab-a", viewerId: "bob" } }) });
+    await flush();
+    check(outcome === "not_controller", "it fails with not_controller as soon as someone else controls the device");
+    setup.room.disconnect();
+  }
 }
+
+// Node exits with 0 once nothing is left to wait for: a test stuck on a promise must fail instead.
+process.on("beforeExit", () => {
+  console.log("\nstopped before the end: a test waits for something that never comes");
+  process.exit(1);
+});
 
 main().then(() => {
   if (failures > 0) {

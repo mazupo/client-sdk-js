@@ -2,11 +2,11 @@ import { Connection } from '../connection/connection';
 import { DEFAULT } from '../constants';
 import { CameraControlValue } from '../constants/camera-property';
 import { MqttPeer } from '../peer/mqtt-peer';
-import { ChannelRole, IpcMode, IpcOptions, RequestType, RtcPeer } from '../peer/rtc-peer';
+import { ChannelRole, IpcMode, IpcOptions, RtcPeer } from '../peer/rtc-peer';
 import { CameraControlId } from '../proto/camera_control';
 import { QueryFileResponse, RecordingResponse } from '../proto/packet';
 import { PacketReader } from '../rtc/packet-reader';
-import { DownloadOptions, ListRecordingsOptions, Requests } from '../rtc/requests';
+import { DownloadOptions, ListRecordingsOptions, RequestLink } from '../rtc/requests';
 import { MqttClient } from '../signaling/mqtt-client';
 import { withMaxBitrate } from '../utils/rtc-tools';
 import { MqttCameraOptions } from './types';
@@ -21,7 +21,6 @@ export class MqttCamera extends Connection {
 
   readonly deviceId: string;
   private readonly options: MqttCameraOptions;
-  private readonly requests: Requests;
   private client?: MqttClient;
   private peer?: MqttPeer;
   /** By ChannelRole. */
@@ -39,16 +38,11 @@ export class MqttCamera extends Connection {
       console.warn(`Ignoring a maxBitrate of ${kbps}: it has to be a positive number of kbps.`);
       this.options.maxBitrate = undefined;
     }
-    this.requests = new Requests(this.deviceId, {
-      blocked: () => (this.peer?.canSend('reliable') ? undefined : { code: 'not_connected', message: `${this.deviceId} is not connected.` }),
-      send: (packet) => this.peer?.send(packet) ?? false,
-    });
-    this.requests.onProgress = (received, total, type) => this.onProgress?.(received, total, type, this.deviceId);
   }
 
   /** A still image, as a data URL. `quality` is `0` to `100`. */
   snapshot(quality: number = 30): Promise<string> {
-    return this.requests.snapshot(quality);
+    return this.requests(this.deviceId).snapshot(quality);
   }
 
   /**
@@ -59,25 +53,25 @@ export class MqttCamera extends Connection {
    * - `mode`: only recordings of that video mode.
    */
   listRecordings(options?: ListRecordingsOptions): Promise<QueryFileResponse> {
-    return this.requests.listRecordings(options);
+    return this.requests(this.deviceId).listRecordings(options);
   }
 
   /** Downloads a recording. `onProgress` reports each part. */
   downloadFile(path: string, options?: DownloadOptions): Promise<Uint8Array> {
-    return this.requests.downloadFile(path, options);
+    return this.requests(this.deviceId).downloadFile(path, options);
   }
 
   startRecording(): Promise<RecordingResponse> {
-    return this.requests.startRecording();
+    return this.requests(this.deviceId).startRecording();
   }
 
   stopRecording(): Promise<RecordingResponse> {
-    return this.requests.stopRecording();
+    return this.requests(this.deviceId).stopRecording();
   }
 
   /** Sets a camera control, such as focus or exposure. The device does not answer. False if it went nowhere. */
   setCameraControl(key: CameraControlId, value: CameraControlValue): boolean {
-    return this.requests.setCameraControl(key, value);
+    return this.requests(this.deviceId).setCameraControl(key, value);
   }
 
   protected open(): void {
@@ -102,9 +96,7 @@ export class MqttCamera extends Connection {
     });
     this.peer = peer;
 
-    const onIpc = (body: Uint8Array) => this.onMessage?.(body, this.deviceId);
-    const onIpcProgress = (received: number, total: number) => this.onProgress?.(received, total, RequestType.Ipc, this.deviceId);
-    this.readers = [ChannelRole.Lossy, ChannelRole.Reliable].map(() => new PacketReader(() => this.requests, onIpc, onIpcProgress));
+    this.readers = [ChannelRole.Lossy, ChannelRole.Reliable].map(() => this.packetReader(this.deviceId));
 
     peer.onSfuStream = (id, stream) => this.onStream?.(stream, id);
     peer.onIceCandidate = (ice) => client.send('ice', JSON.stringify(ice.candidate));
@@ -134,7 +126,6 @@ export class MqttCamera extends Connection {
   }
 
   protected close(): void {
-    this.requests.cancel('closed', `The connection to ${this.deviceId} closed.`);
     this.readers.forEach((reader) => reader.reset());
     this.readers = [];
     this.peer?.close();
@@ -154,18 +145,24 @@ export class MqttCamera extends Connection {
     return this.peer.sendToEndpoint(data, mode, options);
   }
 
+  protected requestLink(): RequestLink {
+    return {
+      blocked: () => (this.peer?.canSend('reliable') ? undefined : { code: 'not_connected', message: `${this.deviceId} is not connected.` }),
+      send: (packet) => this.peer?.send(packet) ?? false,
+    };
+  }
+
   protected deliverable(mode: IpcMode): boolean {
     return this.peer?.canSend(mode) ?? false;
   }
 
   private onPeerState(state: RTCPeerConnectionState): void {
+    this.pauseRequests(state !== 'connected');
     if (state === 'connected') {
       this.setStatus('connected');
-      this.requests.resume();
     } else if ((state === 'disconnected' || state === 'failed') && this.status === 'connected') {
       // The peer restarts ICE on its own; onReconnectFailed says when it gives up.
       this.setStatus('reconnecting');
-      this.requests.pause();
     }
   }
 
