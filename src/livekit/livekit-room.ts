@@ -165,8 +165,7 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
     if (!this.deliverable(mode, deviceIds)) {
       return false;
     }
-    this.publisher!.sendToEndpoint(data, mode, options, deviceIds);
-    return true;
+    return this.publisher!.sendToEndpoint(data, mode, options, deviceIds);
   }
 
   protected deliverable(mode: IpcMode, deviceIds?: string[]): boolean {

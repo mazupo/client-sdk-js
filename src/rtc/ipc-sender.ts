@@ -2,15 +2,21 @@ import { Packet } from "../proto/packet";
 import { generateRequestId, yieldToEventLoop } from "../utils/rtc-tools";
 import { IpcMode, IpcOptions, ipcBody } from "../peer/rtc-peer";
 
-/** At or under this goes flat in `Packet.raw`. Matches the device's `kStreamChunkSize`. */
-export const IPC_FLAT_LIMIT = 64 * 1024;
-
-/** Kept under the flat limit so the framing around it still fits one message. */
-const IPC_CHUNK_SIZE = 60 * 1024;
+/**
+ * At or under this goes flat in `Packet.raw`; a larger body goes as a Stream of chunks this size.
+ * The device's `kStreamChunkSize`: each fits a LiveKit data packet.
+ */
+export const IPC_CHUNK_SIZE = 14 * 1024;
 
 /** Stop queueing at this much outstanding, and resume once the channel is back under the low mark. */
-const SEND_HIGH_WATER = 1024 * 1024;
-const SEND_LOW_WATER = 256 * 1024;
+const SEND_HIGH_WATER = 256 * 1024;
+const SEND_LOW_WATER = 64 * 1024;
+
+/** Where IPC goes: a channel, and for LiveKit what wraps each packet. */
+export interface IpcWire {
+  channel: RTCDataChannel | undefined;
+  wrap?: (packet: Uint8Array) => Uint8Array<ArrayBuffer>;
+}
 
 /** Longest the chunk loop may hold the main thread before handing it back. */
 const SEND_SLICE_MS = 5;
@@ -32,49 +38,72 @@ function drained(channel: RTCDataChannel): Promise<void> {
 }
 
 /** False if the channel is not open. */
-function sendOn(channel: RTCDataChannel | undefined, data: Uint8Array<ArrayBuffer>): boolean {
+function sendOn(wire: IpcWire, packet: Packet): boolean {
+  const channel = wire.channel;
   if (channel?.readyState !== 'open') {
     console.warn(`Cannot send on '${channel?.label ?? 'a missing channel'}': channel is not open.`);
     return false;
   }
-  channel.send(data);
+  const bytes = Packet.encode(packet).finish();
+  channel.send(wire.wrap ? wire.wrap(bytes) : bytes);
   return true;
 }
 
-/** Sends an IPC payload the way the device reads it: flat up to IPC_FLAT_LIMIT, as a Stream beyond it. */
-export function sendIpc(
-  channel: RTCDataChannel | undefined,
-  binary: Uint8Array,
-  mode: IpcMode,
-  options?: IpcOptions,
-): void {
-  if (binary.length <= IPC_FLAT_LIMIT) {
-    sendOn(channel, Packet.encode(Packet.create(ipcBody(binary, options))).finish());
-    return;
+/** Chunked sends still going out, by channel. Later IPC on the channel waits for them, so it keeps its order. */
+const sending = new WeakMap<RTCDataChannel, Promise<void>>();
+
+/**
+ * Sends an IPC payload the way the device reads it: flat up to IPC_CHUNK_SIZE, as a Stream beyond it.
+ * False if it cannot go: the channel is not open, or it is too large for lossy or for an endpoint.
+ */
+export function sendIpc(wire: IpcWire, binary: Uint8Array, mode: IpcMode, options?: IpcOptions): boolean {
+  const channel = wire.channel;
+  if (channel?.readyState !== 'open') {
+    console.warn(`Cannot send on '${channel?.label ?? 'a missing channel'}': channel is not open.`);
+    return false;
   }
+  const flat = binary.length <= IPC_CHUNK_SIZE;
 
   // One dropped chunk strands the whole body, so an oversized payload is refused on lossy
   // rather than silently mangled.
-  if (mode === 'lossy') {
+  if (!flat && mode === 'lossy') {
     console.warn(
       `Refusing to send ${binary.length} bytes on the lossy IPC channel; ` +
-      `payloads over ${IPC_FLAT_LIMIT} bytes must use 'reliable'.`
+      `payloads over ${IPC_CHUNK_SIZE} bytes must use 'reliable'.`
     );
-    return;
+    return false;
   }
 
-  if (options?.endpoint) {
+  if (!flat && options?.endpoint) {
     console.warn(
       `Refusing to send ${binary.length} bytes to the '${options.endpoint}' IPC endpoint; ` +
-      `payloads over ${IPC_FLAT_LIMIT} bytes are chunked, and a chunked body can only ` +
+      `payloads over ${IPC_CHUNK_SIZE} bytes are chunked, and a chunked body can only ` +
       `reach the default endpoint.`
     );
-    return;
+    return false;
   }
 
-  sendChunked(channel, binary).catch((err) => {
+  const ahead = sending.get(channel);
+  if (flat && !ahead) {
+    return sendOn(wire, Packet.create(ipcBody(binary, options)));
+  }
+  // It goes out later, and the app may reuse its buffer meanwhile.
+  const copy = binary.slice();
+  const send = flat
+    ? async () => {
+      sendOn(wire, Packet.create(ipcBody(copy, options)));
+    }
+    : () => sendChunked(wire, copy);
+  const done = (ahead ?? Promise.resolve()).then(send).catch((err) => {
     console.error("IPC stream failed:", err);
   });
+  sending.set(channel, done);
+  void done.then(() => {
+    if (sending.get(channel) === done) {
+      sending.delete(channel);
+    }
+  });
+  return true;
 }
 
 /**
@@ -85,7 +114,8 @@ export function sendIpc(
  * Done in one pass it would block rendering and overrun the send buffer, which the browser
  * answers by throwing or tearing the channel down.
  */
-async function sendChunked(channel: RTCDataChannel | undefined, binary: Uint8Array): Promise<void> {
+async function sendChunked(wire: IpcWire, binary: Uint8Array): Promise<void> {
+  const channel = wire.channel;
   if (channel?.readyState !== 'open') {
     console.warn(`Cannot send IPC payload: the '${channel?.label ?? 'IPC'}' channel is not open.`);
     return;
@@ -97,7 +127,7 @@ async function sendChunked(channel: RTCDataChannel | undefined, binary: Uint8Arr
   const header = Packet.create({
     stream: { streamId, header: { totalLength: total, mimeType: "application/octet-stream" } }
   });
-  if (!sendOn(channel, Packet.encode(header).finish())) {
+  if (!sendOn(wire, header)) {
     return;
   }
 
@@ -126,12 +156,12 @@ async function sendChunked(channel: RTCDataChannel | undefined, binary: Uint8Arr
         }
       }
     });
-    if (!sendOn(channel, Packet.encode(chunk).finish())) {
+    if (!sendOn(wire, chunk)) {
       return;
     }
   }
 
   // The device's IpcChannel completes on the trailer, not the byte count, so this is required.
   const trailer = Packet.create({ stream: { streamId, trailer: { reason: "" } } });
-  sendOn(channel, Packet.encode(trailer).finish());
+  sendOn(wire, trailer);
 }

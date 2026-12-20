@@ -3,13 +3,12 @@ import {
   ChannelRole,
   IpcMode,
   IpcOptions,
-  ipcBody,
   ipcModeToRole,
   roleInit,
   RtcPeer,
   RtcPeerConfig,
 } from "./rtc-peer";
-import { Packet } from '../proto/packet';
+import { sendIpc } from '../rtc/ipc-sender';
 
 export class PublisherPeer extends RtcPeer {
 
@@ -43,21 +42,23 @@ export class PublisherPeer extends RtcPeer {
    * participants that get it; everyone in the room does without it.
    */
   sendToEndpoint = (binary: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions, to?: string[]) => {
-    const data = Packet.encode(Packet.create(ipcBody(binary, options))).finish();
-
-    const packet = new DataPacket({
-      kind: mode === 'lossy' ? DataPacket_Kind.LOSSY : DataPacket_Kind.RELIABLE,
-      destinationIdentities: to ?? [],
-      value: {
-        case: 'user',
-        value: new UserPacket({
-          payload: data,
-          topic: 'ipc_topic',
-          destinationIdentities: to ?? [],
-        })
-      }
-    });
-
-    this.sendOn(ipcModeToRole(mode), new Uint8Array(packet.toBinary()));
+    return sendIpc({ channel: this.channel(ipcModeToRole(mode)), wrap: (packet) => dataPacket(packet, mode, to) }, binary, mode, options);
   }
+}
+
+/** One Packet in a LiveKit data packet, to `to` or to everyone. */
+function dataPacket(payload: Uint8Array, mode: IpcMode, to?: string[]): Uint8Array<ArrayBuffer> {
+  const packet = new DataPacket({
+    kind: mode === 'lossy' ? DataPacket_Kind.LOSSY : DataPacket_Kind.RELIABLE,
+    destinationIdentities: to ?? [],
+    value: {
+      case: 'user',
+      value: new UserPacket({
+        payload,
+        topic: 'ipc_topic',
+        destinationIdentities: to ?? [],
+      })
+    }
+  });
+  return new Uint8Array(packet.toBinary());
 }

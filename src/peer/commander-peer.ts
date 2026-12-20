@@ -355,6 +355,6 @@ export class CommanderPeer extends RtcPeer {
 
   /** @internal Addressed send, for whatever encodes for a named endpoint. */
   sendToEndpoint = (binary: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions) => {
-    sendIpc(this.channel(ipcModeToRole(mode)), binary, mode, options);
+    return sendIpc({ channel: this.channel(ipcModeToRole(mode)) }, binary, mode, options);
   }
 }

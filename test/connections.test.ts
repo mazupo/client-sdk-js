@@ -235,6 +235,9 @@ async function mqttCamera() {
   reliable.open();
   check(camera.canSend() && camera.sendText("hi device") === true, "sendText once open");
   check(text(Packet.decode(reliable.sent.at(-1)!).raw) === "hi device", "as Packet { raw }");
+  const lossy = peer.channel("_lossy");
+  lossy.open();
+  check(camera.sendData(new Uint8Array(15 * 1024), "lossy") === false && lossy.sent.length === 0, "lossy over 14 KiB is refused, and says so");
   reliable.receive(ipc("hi viewer"));
   await wait(5);
   check(messages.at(-1)?.data === "hi viewer" && messages.at(-1)?.deviceId === "cam-1", "onMessage(data, deviceId)");
@@ -344,6 +347,24 @@ async function liveKitRoom() {
   packet = DataPacket.fromBinary(reliable.sent.at(-1)!);
   check(packet.destinationIdentities.join() === "cam-1", "addressed to cam-1");
   check(!room.canSendTo("nobody") && room.sendTextTo("nobody", "x") === false, "not to someone who is not a device here");
+  const sentBefore = reliable.sent.length;
+  const big = new Uint8Array(30 * 1024).fill(7);
+  const small = new TextEncoder().encode("after it");
+  check(room.sendDataTo("cam-1", big) === true, "a 30 KiB message");
+  check(room.sendDataTo("cam-1", small) === true, "and a short one right after");
+  // The app reuses its buffers at once.
+  big.fill(0);
+  small.fill(0);
+  await wait(20);
+  const parts = reliable.sent.slice(sentBefore).map((bytes) => DataPacket.fromBinary(bytes));
+  const packets = parts.map((part) => Packet.decode((part.value.value as UserPacket).payload));
+  const bodies = packets.map((packet) => packet.stream);
+  check(bodies.length === 6 && Boolean(bodies[0]?.header) && Boolean(bodies[4]?.trailer), "goes as a header, 3 chunks and a trailer");
+  check(bodies.slice(1, 4).every((body) => (body?.chunk?.data.length ?? 0) <= 14 * 1024), "in chunks of 14 KiB");
+  check(bodies.slice(1, 4).every((body) => body?.chunk?.data.every((byte) => byte === 7)), "what the app changes after sending does not change what goes");
+  check(text(packets[5]?.raw) === "after it", "the short one waits for it, so they arrive in order");
+  check(reliable.sent.slice(sentBefore).every((bytes) => bytes.length < 15 * 1024), "each fits a LiveKit data packet");
+  check(parts.every((part) => part.destinationIdentities.join() === "cam-1"), "each to cam-1");
 
   console.log("[13] a message from a device carries its identity");
   const incoming = subscriber.remoteChannel("_reliable");
@@ -431,5 +452,11 @@ async function main() {
   console.log("\nall checks passed");
   process.exit(0);
 }
+
+// Node exits with 0 once nothing is left to wait for: a test stuck on a promise must fail instead.
+process.on("beforeExit", () => {
+  console.log("\nstopped before the end: a test waits for something that never comes");
+  process.exit(1);
+});
 
 main();
