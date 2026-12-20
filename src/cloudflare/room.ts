@@ -289,10 +289,11 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       }
       return false;
     }
+    let sent = false;
     for (const deviceId of targets) {
-      sendIpc(this.dataSubs.get(deviceId)?.channels.get(`_${mode}`), data, mode, options);
+      sent = sendIpc({ channel: this.dataSubs.get(deviceId)?.channels.get(`_${mode}`) }, data, mode, options) || sent;
     }
-    return true;
+    return sent;
   }
 
   protected deliverable(mode: IpcMode, deviceIds?: string[]): boolean {

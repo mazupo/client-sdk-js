@@ -152,8 +152,7 @@ export class MqttCamera extends Connection {
     if (!this.peer?.canSend(mode)) {
       return false;
     }
-    this.peer.sendToEndpoint(data, mode, options);
-    return true;
+    return this.peer.sendToEndpoint(data, mode, options);
   }
 
   protected deliverable(mode: IpcMode): boolean {
