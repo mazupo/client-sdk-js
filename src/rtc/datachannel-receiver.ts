@@ -6,13 +6,18 @@ export interface StreamResult {
   requestId: string;
   mimeType: string;
   body: Uint8Array;
+  /** The whole file, for a part of one. */
+  fileSize: number;
 }
 
 export type OnStreamProgress = (received: number, total: number, requestId: string) => void;
 export type OnStreamComplete = (result: StreamResult) => void;
-export type OnStreamAbort = (streamId: string, reason: string, requestId: string) => void;
+/** `byDevice`: the device's trailer gave the reason; otherwise the stream broke here. */
+export type OnStreamAbort = (streamId: string, reason: string, requestId: string, byDevice: boolean) => void;
 
 export interface StreamAssemblerEvents {
+  /** Whether to keep a stream, from its header's request_id. Others are dropped. */
+  accept?: (requestId: string) => boolean;
   onProgress?: OnStreamProgress;
   onComplete: OnStreamComplete;
   /** The device aborted the stream, or it broke the contract. */
@@ -106,6 +111,7 @@ export class StreamAssembler {
   private finished = new Set<string>();
   private lastSweep = 0;
 
+  private readonly accept?: (requestId: string) => boolean;
   private readonly onProgress?: OnStreamProgress;
   private readonly onComplete: OnStreamComplete;
   private readonly onAbort?: OnStreamAbort;
@@ -115,6 +121,7 @@ export class StreamAssembler {
   private readonly streamTimeoutMs: number;
 
   constructor(events: StreamAssemblerEvents) {
+    this.accept = events.accept;
     this.onProgress = events.onProgress;
     this.onComplete = events.onComplete;
     this.onAbort = events.onAbort;
@@ -193,6 +200,11 @@ export class StreamAssembler {
       console.warn(`Duplicate stream header for ${streamId}, ignoring.`);
       return;
     }
+    if (this.accept && !this.accept(requestId)) {
+      this.assemblies.delete(streamId);
+      this.markFinished(streamId);
+      return;
+    }
 
     const assembly: Assembly = existing ?? this.createAssembly(streamId);
     assembly.header = header;
@@ -203,12 +215,6 @@ export class StreamAssembler {
     assembly.lastActivityAt = Date.now();
     this.assemblies.set(streamId, assembly);
     this.evictIfNeeded();
-
-    // Nothing to wait for.
-    if (assembly.totalLength === 0) {
-      this.complete(assembly);
-      return;
-    }
 
     const orphans = assembly.orphans;
     assembly.orphans = [];
@@ -251,15 +257,18 @@ export class StreamAssembler {
   }
 
   private handleTrailer(streamId: string, reason: string): void {
-    // A clean trailer only marks the end of the send side, and can overtake the last chunk.
-    // Completion is decided by the byte count, never here.
-    if (!reason) {
+    const assembly = this.assemblies.get(streamId);
+    if (!assembly) {
       return;
     }
-
-    const assembly = this.assemblies.get(streamId);
-    if (assembly) {
-      this.abort(assembly, reason);
+    if (reason) {
+      this.abort(assembly, reason, true);
+      return;
+    }
+    // A clean trailer can overtake the last chunk, so the byte count decides. Only an empty
+    // body waits for it: a failure is also empty, with a reason.
+    if (assembly.header && assembly.totalLength === 0) {
+      this.complete(assembly);
     }
   }
 
@@ -322,14 +331,17 @@ export class StreamAssembler {
       requestId: assembly.requestId,
       mimeType: assembly.mimeType,
       body: assembly.buffer ?? new Uint8Array(0),
+      fileSize: assembly.header?.fileSize ?? 0,
     });
   }
 
-  private abort(assembly: Assembly, reason: string): void {
+  private abort(assembly: Assembly, reason: string, byDevice = false): void {
     this.assemblies.delete(assembly.streamId);
     this.markFinished(assembly.streamId);
-    console.warn(`Stream ${assembly.streamId} aborted: ${reason}`);
-    this.onAbort?.(assembly.streamId, reason, assembly.requestId);
+    if (!byDevice) {
+      console.warn(`Stream ${assembly.streamId} aborted: ${reason}`);
+    }
+    this.onAbort?.(assembly.streamId, reason, assembly.requestId, byDevice);
   }
 
   private evictIfNeeded(): void {

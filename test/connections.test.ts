@@ -241,6 +241,15 @@ async function mqttCamera() {
   reliable.receive(ipc("hi viewer"));
   await wait(5);
   check(messages.at(-1)?.data === "hi viewer" && messages.at(-1)?.deviceId === "cam-1", "onMessage(data, deviceId)");
+  check(peer.channels.map((channel) => `${channel.label}:${channel.init.id}`).join() === "_lossy:2,_reliable:3", "only _lossy and _reliable");
+  const asked = camera.snapshot();
+  const request = Packet.decode(reliable.sent.at(-1)!);
+  check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _reliable");
+  const answer = (body: Partial<Packet>) => reliable.receive(Packet.encode(Packet.create(body)).finish());
+  answer({ requestId: request.requestId, stream: { streamId: "s1", header: { totalLength: 3, mimeType: "image/jpeg" } } });
+  answer({ stream: { streamId: "s1", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
+  answer({ stream: { streamId: "s1", trailer: { reason: "" } } });
+  check((await asked) === "data:image/jpeg;base64,AQID", "and the answer on _reliable resolves it");
 
   console.log("[4] streams, speaker and jitter buffer");
   peer.track("video", "camera-stream");
@@ -258,7 +267,9 @@ async function mqttCamera() {
   check(camera.status === "connected", "connected again");
 
   console.log("[6] disconnect closes everything; connect starts over");
+  const unanswered = camera.snapshot().catch((error) => error.code);
   camera.disconnect();
+  check((await unanswered) === "closed", "a request still waiting fails with closed");
   check(camera.status === "closed" && peer.connectionState === "closed" && mqtt.ended, "closed, PeerConnection and broker connection ended");
   camera.connect();
   await wait(10);

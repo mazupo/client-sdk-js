@@ -40,6 +40,7 @@ import {
 import { GamepadSampler } from './gamepad/sampler';
 import { ChannelRole, IpcMode, RequestType } from './peer/rtc-peer';
 import { FileEntry, QueryFileResponse, RecordingResponse, VideoMode } from './proto/packet';
+import { DownloadOptions, ListRecordingsOptions, RequestError } from './rtc/requests';
 import { CodecType } from './utils/rtc-tools';
 
 export {
@@ -79,6 +80,9 @@ export {
   CameraKeyLabels,
   CameraValueLabels,
   RequestType,
+  RequestError,
+  ListRecordingsOptions,
+  DownloadOptions,
   VideoMode,
   FileEntry,
   QueryFileResponse,

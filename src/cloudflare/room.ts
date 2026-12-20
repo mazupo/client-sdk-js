@@ -17,8 +17,8 @@ import {
 import { Packet } from '../proto/packet';
 import { SfuRoom } from '../connection/sfu-room';
 import { CloudflarePeer } from '../peer/cloudflare-peer';
-import { ChannelRole, IpcMode, IpcOptions, roleInit, RtcPeer } from '../peer/rtc-peer';
-import { IpcReceiver } from '../rtc/ipc-receiver';
+import { ChannelRole, IpcMode, IpcOptions, RequestType, roleInit, RtcPeer } from '../peer/rtc-peer';
+import { PacketReader } from '../rtc/packet-reader';
 import { sendIpc } from '../rtc/ipc-sender';
 import { generateRequestId } from '../utils/rtc-tools';
 import {
@@ -79,7 +79,7 @@ interface DataChannels {
   ids: string;
   canReply: boolean;
   channels: Map<string, RTCDataChannel>;
-  receivers: IpcReceiver[];
+  readers: PacketReader[];
 }
 
 function backoff(attempt: number): number {
@@ -977,7 +977,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         if (!this.peer) {
           continue;
         }
-        current = { generation: entry.generation, ids, canReply: false, channels: new Map(), receivers: [] };
+        current = { generation: entry.generation, ids, canReply: false, channels: new Map(), readers: [] };
         for (const spec of entry.channels) {
           current.channels.set(spec.label, this.openChannel(entry.deviceId, spec.label, spec.id, current));
         }
@@ -1000,11 +1000,15 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   /** A device's channel, negotiated on the id the worker gave. */
   private openChannel(deviceId: string, label: string, id: number, owner: DataChannels): RTCDataChannel {
     const channel = this.peer!.openChannel(label, id, CHANNEL_INIT[label]);
-    const receiver = new IpcReceiver((body) => this.onMessage?.(body, deviceId));
-    owner.receivers.push(receiver);
+    const reader = new PacketReader(
+      () => undefined,
+      (body) => this.onMessage?.(body, deviceId),
+      (received, total) => this.onProgress?.(received, total, RequestType.Ipc, deviceId),
+    );
+    owner.readers.push(reader);
     channel.addEventListener('message', (event) => {
       try {
-        receiver.receive(Packet.decode(new Uint8Array(event.data as ArrayBuffer)));
+        reader.receive(Packet.decode(new Uint8Array(event.data as ArrayBuffer)));
       } catch (err) {
         console.warn(`CloudflareRoom: an unreadable message from ${deviceId} =>`, err);
       }
@@ -1025,8 +1029,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     for (const channel of current?.channels.values() ?? []) {
       channel.close();
     }
-    for (const receiver of current?.receivers ?? []) {
-      receiver.reset();
+    for (const reader of current?.readers ?? []) {
+      reader.reset();
     }
     if (current) {
       this.changed();
