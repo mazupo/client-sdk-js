@@ -1,38 +1,29 @@
 import { Packet, Request } from "../proto/packet";
-import { IpcReceiver } from "../rtc/ipc-receiver";
 import { clampJitterBufferTarget, CodecType, yieldToEventLoop } from "../utils/rtc-tools";
 
-export type ChannelLabel = 'command' | 'stream' | '_lossy' | '_reliable';
+export type ChannelLabel = '_lossy' | '_reliable';
 
 /**
- * What a channel is *for*. A direct peer (MQTT, WHEP) negotiates all four out-of-band on the ids
- * in `RoleIdMap`, so `ondatachannel` never fires; over LiveKit the SFU opens its own by label.
+ * What a channel is *for*. A peer to peer connection negotiates both out-of-band on the ids in
+ * `RoleIdMap`, so `ondatachannel` never fires; over LiveKit the SFU opens its own by label.
  */
 export enum ChannelRole {
-  Command,
-  Stream,
   Lossy,
   Reliable
 };
 
 export const RoleLabelMap: Record<ChannelRole, ChannelLabel> = {
-  [ChannelRole.Command]: 'command',
-  [ChannelRole.Stream]: 'stream',
   [ChannelRole.Lossy]: '_lossy',
   [ChannelRole.Reliable]: '_reliable'
 };
 
 export const LabelToRoleMap: Record<ChannelLabel, ChannelRole> = {
-  'command': ChannelRole.Command,
-  'stream': ChannelRole.Stream,
   '_lossy': ChannelRole.Lossy,
   '_reliable': ChannelRole.Reliable
 };
 
 /** Must match the device's `RoleId`. */
 export const RoleIdMap: Record<ChannelRole, number> = {
-  [ChannelRole.Command]: 0,
-  [ChannelRole.Stream]: 1,
   [ChannelRole.Lossy]: 2,
   [ChannelRole.Reliable]: 3
 };
@@ -40,11 +31,8 @@ export const RoleIdMap: Record<ChannelRole, number> = {
 /** Must match the device's `RoleInit`. */
 export function roleInit(role: ChannelRole): RTCDataChannelInit {
   switch (role) {
-    case ChannelRole.Command:
     case ChannelRole.Reliable:
       return { ordered: true };
-    case ChannelRole.Stream:
-      return { ordered: false };
     case ChannelRole.Lossy:
       return { ordered: false, maxRetransmits: 0 };
   }
@@ -137,9 +125,8 @@ export interface RtcPeerConfig extends RTCConfiguration {
 /** One RTCPeerConnection for every backend: streams, microphone, speaker, jitter buffer and IPC. */
 export class RtcPeer {
   onDatachannel?: (role: ChannelRole) => void;
-  /** An IPC message. `from` names the sender where the backend says who it was. */
-  onMessage?: (data: Uint8Array, from?: string) => void;
-  onProgress?: (received: number, total: number, type: RequestType, requestId?: string) => void;
+  /** A packet on a channel. `from` names the sender where the backend says who it was. */
+  onPacket?: (role: ChannelRole, packet: Packet, from?: string) => void;
   onStream?: (stream: MediaStream) => void;
   onSfuStream?: (sid: string, stream: MediaStream) => void;
   onIceCandidate?: ((ev: RTCPeerConnectionIceEvent) => any);
@@ -154,7 +141,6 @@ export class RtcPeer {
   private localStream?: MediaStream;
   private remoteStreamMap: Map<string, MediaStream> = new Map();
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
-  private ipcReceivers: Partial<Record<ChannelRole, IpcReceiver>> = {};
   private messageQueue: Array<{ role: ChannelRole; buffer: ArrayBuffer }> = [];
   private messageQueueHead = 0;
   private isProcessingQueue = false;
@@ -236,11 +222,6 @@ export class RtcPeer {
   }
 
   close() {
-    for (const key of Object.keys(this.ipcReceivers)) {
-      this.ipcReceivers[Number(key) as ChannelRole]?.reset();
-    }
-    this.ipcReceivers = {};
-
     for (const key of Object.keys(this.channels)) {
       const channel = this.channels[Number(key) as ChannelRole];
       if (channel) {
@@ -276,8 +257,7 @@ export class RtcPeer {
     this.reconnectFailed = false;
     this.negotiationReady = false;
 
-    this.onProgress = undefined;
-    this.onMessage = undefined;
+    this.onPacket = undefined;
     this.onStream = undefined;
     this.onSfuStream = undefined;
     this.onIceCandidate = undefined;
@@ -349,7 +329,6 @@ export class RtcPeer {
   /** Register a channel and start reading from it. */
   protected adoptChannel(role: ChannelRole, channel: RTCDataChannel): void {
     this.registerChannel(role, channel);
-    this.createReceivers(role);
     channel.onmessage = (e) => this.onDataChannelMessage(role, e);
   }
 
@@ -569,18 +548,6 @@ export class RtcPeer {
     this.onSfuStream?.(sid, remoteStream);
   }
 
-  /** The IPC channels get a receiver. The MQTT peer adds its own for `stream`. */
-  protected createReceivers(role: ChannelRole): void {
-    if (role !== ChannelRole.Lossy && role !== ChannelRole.Reliable) {
-      return;
-    }
-    this.ipcReceivers[role]?.reset();
-    this.ipcReceivers[role] = new IpcReceiver(
-      (body) => this.onMessage?.(body),
-      (received, total, requestId) => this.onProgress?.(received, total, RequestType.Ipc, requestId || undefined),
-    );
-  }
-
   protected onDataChannelMessage(role: ChannelRole, event: MessageEvent): void {
     this.messageQueue.push({ role, buffer: event.data as ArrayBuffer });
     if (!this.isProcessingQueue) {
@@ -616,6 +583,6 @@ export class RtcPeer {
   }
 
   protected dispatchPayload(role: ChannelRole, data: Uint8Array) {
-    this.ipcReceivers[role]?.receive(Packet.decode(data));
+    this.onPacket?.(role, Packet.decode(data));
   }
 }

@@ -1,5 +1,5 @@
 import { GamepadSampler } from '../gamepad/sampler';
-import { IpcMode, IpcOptions, PeerOptions, RtcPeer } from '../peer/rtc-peer';
+import { IpcMode, IpcOptions, PeerOptions, RequestType, RtcPeer } from '../peer/rtc-peer';
 import { clampJitterBufferTarget } from '../utils/rtc-tools';
 import { ConnectionError, ConnectionOptions, ConnectionStatus, GamepadOptions } from './types';
 
@@ -10,6 +10,8 @@ export abstract class Connection {
   onError?: (error: ConnectionError) => void;
   /** An IPC message from a device. */
   onMessage?: (data: Uint8Array, deviceId: string) => void;
+  /** How much of a snapshot, list, file or large IPC message from a device arrived. */
+  onProgress?: (received: number, total: number, type: RequestType, deviceId: string) => void;
   /** A device's media arrived or changed. `id` is the device in a room, or the stream's id over MQTT. */
   onStream?: (stream: MediaStream, id: string) => void;
 

@@ -1,8 +1,9 @@
 import { SfuRoom } from '../connection/sfu-room';
 import { DEFAULT } from '../constants';
 import { PublisherPeer } from '../peer/publisher-peer';
-import { IpcMode, IpcOptions, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
+import { ChannelRole, IpcMode, IpcOptions, RequestType, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
 import { SubscriberPeer } from '../peer/subscriber-peer';
+import { PacketReader } from '../rtc/packet-reader';
 import { LiveKitClient, Participant, Quality, RoomInfo, Speaking } from '../signaling/livekit-client';
 import { LiveKitDevice, LiveKitRoomOptions, LiveKitViewer } from './types';
 
@@ -25,6 +26,8 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
   private readonly participants = new Map<string, Participant>();
   /** What each participant sends, by sid. */
   private readonly streams = new Map<string, MediaStream>();
+  /** By channel and sender: everyone's messages share the SFU's channels. */
+  private readonly readers = new Map<string, PacketReader>();
   private emitQueued = false;
 
   constructor(options: LiveKitRoomOptions) {
@@ -87,7 +90,7 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
 
       const subscriber = new SubscriberPeer(config());
       this.subscriber = subscriber;
-      subscriber.onMessage = (data, from) => this.onMessage?.(data, from ?? '');
+      subscriber.onPacket = (role, packet, from) => this.reader(role, from ?? '').receive(packet);
       subscriber.onSfuStream = (sid, stream) => {
         this.streams.set(sid, stream);
         this.onStream?.(stream, this.participants.get(sid)?.id ?? sid);
@@ -149,6 +152,8 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
     this.client = undefined;
     this.participants.clear();
     this.streams.clear();
+    this.readers.forEach((reader) => reader.reset());
+    this.readers.clear();
     this.changed();
   }
 
@@ -177,6 +182,20 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
     }
     const present = new Set(this.devices.map((device) => device.deviceId));
     return deviceIds.some((id) => present.has(id));
+  }
+
+  private reader(role: ChannelRole, from: string): PacketReader {
+    const key = `${role}:${from}`;
+    let reader = this.readers.get(key);
+    if (!reader) {
+      reader = new PacketReader(
+        () => undefined,
+        (body) => this.onMessage?.(body, from),
+        (received, total) => this.onProgress?.(received, total, RequestType.Ipc, from),
+      );
+      this.readers.set(key, reader);
+    }
+    return reader;
   }
 
   private giveUp(): void {
