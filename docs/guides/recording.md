@@ -1,10 +1,10 @@
 # Recording
 
-Start and stop the device's recorder, and download recorded files. Both use the DataChannel, so they need an `MqttCamera`.
+Start and stop the device's recorder, and download recorded files. The examples use an `MqttCamera`. In a room, give the device first, such as `room.startRecording('cam-1')`. See [Requests](../reference/connection.md#requests).
 
 ## Start and stop recording
 
-The device must run with `--record-mode=on-demand` (or `both`). Recording runs until you call `stopRecording()`. Nothing ends the file on its own. `onRecording` reports each change, with the path of the file.
+The device must run with `--record-mode=on-demand` (or `both`). Recording runs until you call `stopRecording()`, or until you leave. Each call answers with the path of the file.
 
 ```javascript
 import { ChannelRole, MqttCamera } from '@mazupo/client';
@@ -19,19 +19,18 @@ const camera = new MqttCamera({
   datachannelOnly: true,
 });
 
-camera.onDatachannel = (role) => {
-  if (role === ChannelRole.Command) {
-    camera.startRecording();
+camera.onDatachannel = async (role) => {
+  if (role === ChannelRole.Reliable) {
+    const started = await camera.startRecording();
+    console.log('recording to', started.filepath);
 
     // Here a 10-second timer stops the recording. In your app, use a button, a motion event
     // or a page unload instead.
-    setTimeout(() => camera.stopRecording(), 10000);
+    setTimeout(async () => {
+      const stopped = await camera.stopRecording();
+      console.log('isRecording:', stopped.isRecording);
+    }, 10000);
   }
-};
-
-camera.onRecording = (res) => {
-  console.log('isRecording:', res.isRecording);
-  console.log('filepath:', res.filepath);
 };
 
 camera.connect();
@@ -39,10 +38,10 @@ camera.connect();
 
 ## Download a recorded file
 
-This lists the recordings, downloads the newest file, and saves it as a normal browser download. `onProgress` reports the bytes as they arrive.
+This lists the recordings, downloads the newest file, and saves it as a normal browser download. The file comes in parts, and `onProgress` reports each one.
 
 ```javascript
-import { MqttCamera } from '@mazupo/client';
+import { ChannelRole, MqttCamera } from '@mazupo/client';
 
 const camera = new MqttCamera({
   deviceId: 'your-device-id',
@@ -54,19 +53,17 @@ const camera = new MqttCamera({
   stunUrls: ['stun:stun1.l.google.com:19302'],
 });
 
-camera.onDatachannel = () => {
-  camera.fetchVideoList();
-};
-
-camera.onVideoListLoaded = (res) => {
-  camera.downloadVideoFile(res.files[0].filepath);
-};
-
 camera.onProgress = (received, total, type) => {
   console.log('progress', { received, total, type });
 };
 
-camera.onVideoDownloaded = (file) => {
+camera.onDatachannel = async (role) => {
+  if (role !== ChannelRole.Reliable) {
+    return;
+  }
+  const list = await camera.listRecordings();
+  const file = await camera.downloadFile(list.files[0].filepath);
+
   const blob = new Blob([file], { type: 'video/mp4' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -84,4 +81,4 @@ camera.onVideoDownloaded = (file) => {
 camera.connect();
 ```
 
-To page through older files, see [fetchVideoList](../reference/mqtt-camera.md#fetchvideolist). For the files on the device, see [Recording in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/recording).
+To page through older files, see [listRecordings](../reference/connection.md#listrecordings). For the files on the device, see [Recording in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/recording).

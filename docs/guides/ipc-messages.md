@@ -34,6 +34,6 @@ camera.onMessage = (data, deviceId) => {
 camera.connect();
 ```
 
-Use `sendData()` to send binary data. Messages larger than 64 KB are split into parts, and only work on `reliable`. See [sendText](../reference/connection.md#sendtext).
+Use `sendData()` to send binary data. Messages larger than 14 KiB are split into parts, and only work on `reliable`. See [sendText](../reference/connection.md#sendtext).
 
 In a room, `sendText()` goes to every device it can reach, and `sendTextTo(deviceId, text)` to one. See [LiveKit](livekit.md) and [Cloudflare Realtime](cloudflare.md#send-messages-to-a-device).

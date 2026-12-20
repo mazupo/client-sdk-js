@@ -57,7 +57,7 @@ Two limits, because of the relay:
 
 ## Messages
 
-`sendText()` goes to everyone in the room, `sendTextTo(deviceId)` to one device. Over LiveKit there are no snapshots, recording or file downloads.
+`sendText()` goes to everyone in the room, `sendTextTo(deviceId)` to one device. Anyone in the room can also ask one device for a snapshot, its recordings and files: see [Requests](connection.md#requests).
 
 ## Events
 

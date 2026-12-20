@@ -1,6 +1,6 @@
 # MQTT
 
-Use `MqttCamera` to connect to one device peer to peer, through your MQTT broker. Snapshots, recording, files and camera controls need it.
+Use `MqttCamera` to connect to one device peer to peer, through your MQTT broker.
 
 ## Before you start
 
