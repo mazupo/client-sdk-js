@@ -45,7 +45,7 @@ Only the viewer that controls a device can send to it. Others wait in line.
 
 `.takeControl(deviceId: string)`
 
-Takes control of the device, or waits in line. Needs `ipc: true`.
+Takes control of the device, or waits in line. Needs `ipc: true`. Once you control it, you can also send [requests](connection.md#requests), such as `snapshot(deviceId)`. Their answers come on the device's `reply` channel, which only the controller gets.
 
 ### releaseControl
 

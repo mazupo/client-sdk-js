@@ -135,6 +135,14 @@ room.releaseControl('rudder');
 
 `device.control` tells who controls the device, who takes over next, and who waits. `control.mine` is `true` when you control it.
 
+While you control a device, you can also ask it for a snapshot, its recordings and files:
+
+```javascript
+const image = await room.snapshot('rudder');
+```
+
+See [Requests](../reference/connection.md#requests).
+
 ## Talk with the other viewers
 
 Viewers in a room can talk to each other, and the room's devices play their voices. The browser asks for the microphone when you connect, and you start muted.

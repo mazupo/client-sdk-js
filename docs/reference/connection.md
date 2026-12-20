@@ -69,6 +69,12 @@ Called when a device's video and audio arrive, and when they change. In a room, 
 
 Called when an IPC message arrives from a device. See [IPC messages](../guides/ipc-messages.md).
 
+### onProgress
+
+`= (received: number, total: number, type: RequestType, deviceId: string) => {}`
+
+Called while a snapshot, a list of recordings, a file or a large IPC message arrives, with the bytes so far and the total. A file reports once for each part, with the bytes of the whole file.
+
 ## Methods
 
 ### connect
@@ -95,7 +101,7 @@ The current status, the same as the last `onStatus`.
 
 Sends text to the device's IPC socket. In a room, it goes to every device you can send to. Returns `false` if it went nowhere.
 
-`mode` is `reliable` by default. `reliable` sends the message again until it arrives. `lossy` may drop it, but has less delay. A message larger than 64 KB is split into parts, and works only on `reliable`.
+`mode` is `reliable` by default. `reliable` sends the message again until it arrives. `lossy` may drop it, but has less delay. A message larger than 14 KiB goes in parts, in the order you send it. It works only on `reliable`: on `lossy`, it returns `false`.
 
 ### sendData
 
@@ -107,7 +113,7 @@ The same as `sendText`, for bytes.
 
 `.canSend(mode?: 'reliable' | 'lossy'): boolean`
 
-Whether `sendText()` would reach a device right now.
+Whether `sendText()` would reach a device right now, and what the device sends back would reach you.
 
 ### gamepad
 
@@ -146,6 +152,80 @@ It is a hint: the browser moves toward it slowly, so read the real delay with [g
 `.getJitterBufferTarget(): number | null | undefined`
 
 The target that you asked for, not the one the browser reached. `undefined` means that you have not asked for one.
+
+## Requests
+
+All three connections can ask a device for a snapshot, its recordings and its files, and to start or stop recording. Each request returns a Promise. In a room, give the device first.
+
+```javascript
+const image = await camera.snapshot(80);
+const file = await room.downloadFile('cam-1', '/home/pi/video/20261220_103000.mp4');
+```
+
+| `MqttCamera` | In a room | Resolves with |
+| --- | --- | --- |
+| `snapshot(quality?)` | `snapshot(deviceId, quality?)` | The image, as a data URL |
+| `listRecordings(options?)` | `listRecordings(deviceId, options?)` | `QueryFileResponse` |
+| `downloadFile(path, options?)` | `downloadFile(deviceId, path, options?)` | The file, as a `Uint8Array` |
+| `startRecording()` | `startRecording(deviceId)` | `RecordingResponse` |
+| `stopRecording()` | `stopRecording(deviceId)` | `RecordingResponse` |
+| `setCameraControl(key, value)` | `setCameraControl(deviceId, key, value)` | Nothing: it returns `false` at once if it went nowhere. |
+
+Who can ask:
+
+- `MqttCamera`: once it is connected.
+- `LiveKitRoom`: anyone in the room. The request goes to that device alone, and only you get the answer.
+- `CloudflareRoom`: only the viewer that controls the device. See [takeControl](cloudflare-room.md#takecontrol).
+
+### snapshot
+
+A still image. `quality` is the JPEG quality, from `0` to `100`. The default is `30`.
+
+### listRecordings
+
+`options?: { param?: string | Date, mode?: VideoMode }`
+
+- With no options, the newest recording.
+- With a file name as `param`, up to 8 recordings older than that file.
+- With a `Date` as `param`, the recording closest to that time.
+- `mode` picks the set of files, as a `VideoMode`.
+
+### downloadFile
+
+A recorded file. It comes in parts of 16 KiB, and `onProgress` reports each part. More parts go at once while they come quickly, and fewer when they start to queue on the network, so video and IPC stay quick. If the connection drops, a part that was lost is asked for again once it is back.
+
+`options?: { maxBitrate?: number }`
+
+- `maxBitrate`: the most the download may take, in kbps. No limit by default. Set one to leave more room for video, for example on a busy 2.4 GHz Wi-Fi.
+
+```javascript
+const file = await camera.downloadFile(path, { maxBitrate: 2000 }); // at most 2 Mbit/s
+```
+
+### startRecording, stopRecording
+
+The device must run with `--record-mode=on-demand` or `both`. The answer has `isRecording` and the `filepath` of the file. A recording stops when you call `stopRecording()`, or when you leave. In a `CloudflareRoom`, it also stops when you give up control.
+
+### setCameraControl
+
+Changes a camera control, such as brightness or white balance. See [Camera controls](../guides/camera-controls.md).
+
+### When a request fails
+
+The Promise fails with a `RequestError`. It has a `code`, a `message` and the `deviceId`. While the connection is down, requests wait: none times out, and new ones go out when it is back.
+
+| Code | Meaning |
+| --- | --- |
+| `timeout` | Nothing came for 10 seconds (15 for a part of a file), even after asking again once. The device and the SDK must both be v5. |
+| `busy` | The device has too much to send. Try again later. A download waits and asks again by itself. |
+| `not_found` | The file is not in the device's recording folders. |
+| `file_changed` | The file changed while it downloaded. Download it again. |
+| `no_snapshot` | The device has no picture yet. |
+| `no_recorder` | The device runs without `--record-mode=on-demand`. |
+| `not_connected` | `MqttCamera` and `LiveKitRoom`: not connected, or the device is not in the room. |
+| `not_controller` | `CloudflareRoom`: you do not control the device, or you lost control while it answered. |
+| `no_reply` | `CloudflareRoom`: you control the device, but its answers cannot reach you. The server may be older than this SDK. IPC still works. |
+| `closed` | The connection closed before the answer came. |
 
 ## Rooms
 
@@ -201,7 +281,7 @@ The same as `sendTextTo`, for bytes.
 
 `.canSendTo(deviceId: string, mode?: 'reliable' | 'lossy'): boolean`
 
-Whether a message to this device would reach it right now.
+Whether a message to this device would reach it right now, and what it sends back would reach you.
 
 ### gamepad (in a room)
 

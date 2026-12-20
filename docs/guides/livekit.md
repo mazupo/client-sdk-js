@@ -40,7 +40,7 @@ A participant whose video arrives is a device. Everyone else is a viewer, in `on
 
 ## Messages
 
-Over LiveKit, only the IPC channels work: there are no snapshots, recording or file downloads.
+Anyone in the room can send IPC messages, and ask one device for a snapshot, its recordings and files. See [Requests](../reference/connection.md#requests).
 
 ```javascript
 room.onMessage = (data, deviceId) => {

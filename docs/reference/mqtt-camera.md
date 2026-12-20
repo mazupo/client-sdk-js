@@ -1,8 +1,8 @@
 # MqttCamera
 
-`MqttCamera` connects to one device, peer to peer, through an MQTT broker. It is the only connection with snapshots, recording, files and camera controls.
+`MqttCamera` connects to one device, peer to peer, through an MQTT broker.
 
-It is a [connection](connection.md): `connect()`, `disconnect()`, `onStatus`, `onStream`, `onMessage`, `sendText()`, `gamepad()` and the rest work as described there.
+It is a [connection](connection.md): `connect()`, `disconnect()`, `onStatus`, `onStream`, `onMessage`, `sendText()`, `gamepad()`, [requests](connection.md#requests) such as `snapshot()`, and the rest work as described there.
 
 ```javascript
 import { MqttCamera } from '@mazupo/client';
@@ -52,39 +52,6 @@ Next to the [events of every connection](connection.md#events).
 
 Called when a DataChannel opens. See [DataChannels](data-channels.md).
 
-### onSnapshot
-
-`= (base64: string) => {}`
-
-Called after `snapshot()`, with the image as a data URL, once every part of it has arrived.
-
-### onRecording
-
-`= (res: RecordingResponse) => {}`
-
-Called when the device answers `startRecording()` or `stopRecording()`.
-
-- `res.isRecording`: `true` if recording started, `false` if it stopped.
-- `res.filepath`: the path of the file being recorded.
-
-### onVideoListLoaded
-
-`= (res: QueryFileResponse) => {}`
-
-Called with the details of the recorded files, after `fetchVideoList()`.
-
-### onVideoDownloaded
-
-`= (file: Uint8Array) => {}`
-
-Called when a file has downloaded, after `downloadVideoFile()`.
-
-### onProgress
-
-`= (received: number, total: number, type: RequestType, requestId?: string) => {}`
-
-Called during a transfer, with the bytes received so far and the total. `requestId` tells transfers apart when they overlap.
-
 ## Methods
 
 Next to the [methods of every connection](connection.md#methods).
@@ -94,46 +61,3 @@ Next to the [methods of every connection](connection.md#methods).
 `.deviceId: string`
 
 The device's `--uid`.
-
-### snapshot
-
-`.snapshot(quality?: number)`
-
-Asks the device for a still image. The image arrives in `onSnapshot`.
-
-- `quality`: the JPEG quality, from `0` to `100`. The default is `30`.
-
-### startRecording
-
-`.startRecording()`
-
-Starts the device's recorder. The answer arrives in `onRecording`.
-
-### stopRecording
-
-`.stopRecording()`
-
-Stops the device's recorder. The answer arrives in `onRecording`.
-
-### fetchVideoList
-
-`.fetchVideoList(options?: { param?: string | Date, mode?: VideoMode })`
-
-Gets the details of recorded files. The answer arrives in `onVideoListLoaded`. Set `onVideoListLoaded` first: without it, nothing is asked.
-
-- With no arguments, it returns the newest recorded file.
-- If `param` is a file path (a string), it returns up to 8 recordings older than that file.
-- If `param` is a `Date`, it returns the recorded file closest to that time.
-- `mode` (optional) selects the set of files, as a `VideoMode`.
-
-### downloadVideoFile
-
-`.downloadVideoFile(path: string)`
-
-Downloads a file from the device. The file arrives in `onVideoDownloaded`. Set `onVideoDownloaded` first: without it, nothing is asked.
-
-### setCameraControl
-
-`.setCameraControl(key: CameraControlId, value: CameraControlValue)`
-
-Changes a camera control, such as brightness or white balance. See [Camera controls](../guides/camera-controls.md).

@@ -87,6 +87,7 @@ Anyone who opens the page can read the key. Keep the page private, or use a shar
 - [Quick Start](docs/quick-start.md): watch a Mazupo Cloud room in your own page.
 - [Guides](docs/guides/README.md): one complete example for each task.
 - [API Reference](docs/reference/README.md): `CloudflareRoom`, `MqttCamera`, `LiveKitRoom`, DataChannels and the gamepad.
+- [Migrating from 4.x](docs/migrating-from-4x.md): snapshots, recordings and files return Promises, work in rooms too, and need pi-webrtc 5.
 - [Migrating from 3.x](docs/migrating-from-3x.md): `PiCamera` became `MqttCamera` and `LiveKitRoom`, and Cloudflare Realtime moved to `CloudflareRoom`.
 - [Migrating from 2.x](docs/migrating-from-2x.md): renamed exports, the new wire protocol, and what it means for your device.
 
@@ -99,7 +100,7 @@ Anyone who opens the page can read the key. Keep the page private, or use a shar
 - [Cap the bitrate](docs/guides/bandwidth.md): `maxBitrate` for small tiles and metered links.
 - [Drive a device with a gamepad](docs/guides/gamepad.md): read a controller and send each reading to the device, in JavaScript or React.
 - [Send and receive IPC messages](docs/guides/ipc-messages.md): talk to a process on the device.
-- [Take a snapshot](docs/guides/snapshots.md): a still image over the command DataChannel, with no video stream.
+- [Take a snapshot](docs/guides/snapshots.md): a still image over a DataChannel, with no video stream.
 - [Start and stop recording, and download a file](docs/guides/recording.md): drive the device's on-demand recorder.
 - [Adjust camera controls](docs/guides/camera-controls.md): brightness, contrast, and the rest of `CameraControlId`.
 
