@@ -17,8 +17,9 @@ import {
 import { Packet } from '../proto/packet';
 import { SfuRoom } from '../connection/sfu-room';
 import { CloudflarePeer } from '../peer/cloudflare-peer';
-import { ChannelRole, IpcMode, IpcOptions, RequestType, roleInit, RtcPeer } from '../peer/rtc-peer';
+import { ChannelRole, IpcMode, IpcOptions, roleInit, RtcPeer } from '../peer/rtc-peer';
 import { PacketReader } from '../rtc/packet-reader';
+import { RequestLink } from '../rtc/requests';
 import { sendIpc } from '../rtc/ipc-sender';
 import { generateRequestId } from '../utils/rtc-tools';
 import {
@@ -57,10 +58,11 @@ const PERMANENT = new Set([
 /** Once a device is live the SFU is reachable; the PeerConnection gets this long to connect. */
 const CONNECT_GRACE_MS = 4_000;
 
-/** The delivery every end of a device's channels uses. */
+/** The delivery every end of a device's channels uses. `reply` carries the answers to the controller. */
 const CHANNEL_INIT: Record<string, RTCDataChannelInit> = {
   _lossy: roleInit(ChannelRole.Lossy),
   _reliable: roleInit(ChannelRole.Reliable),
+  reply: roleInit(ChannelRole.Reliable),
 };
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -72,14 +74,14 @@ interface Retry {
   at: number;
 }
 
-/** A device's channels in our PeerConnection. */
+/** A device's channels in our PeerConnection, by label. */
 interface DataChannels {
   generation: number;
-  /** "label:id,…", to see when the worker moved them. */
-  ids: string;
+  /** The id each channel has, to see when the worker moved one. */
+  ids: Map<string, number>;
   canReply: boolean;
   channels: Map<string, RTCDataChannel>;
-  readers: PacketReader[];
+  readers: Map<string, PacketReader>;
 }
 
 function backoff(attempt: number): number {
@@ -108,6 +110,22 @@ function viewerSecret(viewerId: string): string {
   } catch {
     return generateRequestId(); // storage blocked
   }
+}
+
+/** Resolves once the channel is open, or closed. */
+function opened(channel: RTCDataChannel): Promise<void> {
+  if (channel.readyState !== 'connecting') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      channel.removeEventListener('open', done);
+      channel.removeEventListener('close', done);
+      resolve();
+    };
+    channel.addEventListener('open', done);
+    channel.addEventListener('close', done);
+  });
 }
 
 function rtcIceServer(server: IceServer): RTCIceServer {
@@ -192,6 +210,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   private readonly viewerStreams = new Map<string, MediaStream>();
   /** takeControl() calls that wait for the device's channels to open. */
   private readonly pendingTakes = new Set<string>();
+  /** Devices this viewer controlled at the last change. */
+  private readonly controlled = new Set<string>();
   private emitQueued = false;
 
   constructor(options: CloudflareRoomOptions) {
@@ -212,7 +232,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
 
   /** The devices in the room, as `onDevices` last reported them. */
   get devices(): RoomDevice[] {
-    return [...this.infos.values()].map((info) => this.snapshot(info));
+    return [...this.infos.values()].map((info) => this.roomDevice(info));
   }
 
   /** The viewers in the room, as `onViewers` last reported them. */
@@ -266,7 +286,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       return;
     }
     if (this.dataSubs.get(deviceId)?.channels.get('_reliable')?.readyState === 'open') {
-      sendRequest(this.socket, 'takeControl', { deviceId });
+      sendRequest(this.socket, 'takeControl', { deviceId, reply: true });
     } else {
       this.pendingTakes.add(deviceId);
     }
@@ -278,6 +298,35 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       return; // never sent
     }
     sendRequest(this.socket, 'releaseControl', { deviceId });
+  }
+
+  /** Requests wait while the PeerConnection is down, and while the socket reconnects: control may go with it. */
+  private checkRequestPath(): void {
+    this.pauseRequests(this.status !== 'connected' || this.peer?.connectionState !== 'connected');
+  }
+
+  /** Only the controller may ask, once the device's `reply` is open: the answers come on it. */
+  protected requestLink(deviceId: string): RequestLink {
+    const reliable = () => this.dataSubs.get(deviceId)?.channels.get('_reliable');
+    return {
+      blocked: () => {
+        if (!this.controls(deviceId, 'reliable')) {
+          return { code: 'not_controller', message: `Take control of ${deviceId} first, and wait until it is yours.` };
+        }
+        if (this.dataSubs.get(deviceId)?.channels.get('reply')?.readyState !== 'open') {
+          return { code: 'no_reply', message: `You control ${deviceId}, but its answers cannot reach you: the server may be older than this SDK, or it failed to open the way for them.` };
+        }
+        return undefined;
+      },
+      send: (packet) => {
+        const channel = reliable();
+        if (channel?.readyState !== 'open') {
+          return false;
+        }
+        channel.send(packet);
+        return true;
+      },
+    };
   }
 
   /** Sends to the devices this viewer controls, or only to `deviceIds`. */
@@ -330,6 +379,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
 
   /** Reports the device list once, after the current burst of changes. */
   private changed() {
+    this.checkControl();
     if (this.emitQueued) {
       return;
     }
@@ -338,6 +388,21 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       this.emitQueued = false;
       this.onDevices?.(this.devices);
     });
+  }
+
+  /** Losing control loses the answers too: the device's requests fail now instead of timing out. */
+  private checkControl(): void {
+    for (const deviceId of [...this.controlled]) {
+      if (!sameViewer(this.infos.get(deviceId)?.controller, this.me)) {
+        this.controlled.delete(deviceId);
+        this.cancelRequests(deviceId, 'not_controller', `You no longer control ${deviceId}.`);
+      }
+    }
+    for (const [deviceId, info] of this.infos) {
+      if (sameViewer(info.controller, this.me)) {
+        this.controlled.add(deviceId);
+      }
+    }
   }
 
   private async join(): Promise<void> {
@@ -421,6 +486,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     this.dataRetries.clear();
     this.micRetries.clear();
     this.pendingTakes.clear();
+    this.controlled.clear();
     this.micStream?.getTracks().forEach((track) => track.stop());
     this.micStream = undefined;
     this.micAsk++;
@@ -459,6 +525,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
       return;
     }
     this.setStatus('reconnecting');
+    this.checkRequestPath();
     // The same viewer id within 30 s resumes the subscriptions on the worker.
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -493,6 +560,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         this.attachTracks();
         this.busy = false;
         this.setStatus('connected');
+        this.checkRequestPath();
         this.changed();
         this.sync();
         break;
@@ -962,14 +1030,16 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     }
   }
 
-  /** Opens the channels the worker lists and closes the others. */
+  /**
+   * Opens the channels the worker lists and closes the others. Within a publication only the one
+   * that changed: `reply` comes and goes with control, and the other two stay open.
+   */
   private setData(list: DataSubscription[]) {
     const listed = new Set<string>();
     for (const entry of list) {
       listed.add(entry.deviceId);
-      const ids = entry.channels.map((channel) => `${channel.label}:${channel.id}`).join(',');
       let current = this.dataSubs.get(entry.deviceId);
-      if (current && (current.ids !== ids || current.generation !== entry.generation)) {
+      if (current && current.generation !== entry.generation) {
         this.closeChannels(entry.deviceId);
         current = undefined;
       }
@@ -977,11 +1047,20 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         if (!this.peer) {
           continue;
         }
-        current = { generation: entry.generation, ids, canReply: false, channels: new Map(), readers: [] };
-        for (const spec of entry.channels) {
-          current.channels.set(spec.label, this.openChannel(entry.deviceId, spec.label, spec.id, current));
-        }
+        current = { generation: entry.generation, ids: new Map(), canReply: false, channels: new Map(), readers: new Map() };
         this.dataSubs.set(entry.deviceId, current);
+      }
+      const wanted = new Map(entry.channels.map((spec) => [spec.label, spec.id]));
+      for (const label of [...current.channels.keys()]) {
+        if (wanted.get(label) !== current.ids.get(label)) {
+          this.closeChannel(current, label);
+        }
+      }
+      for (const [label, id] of wanted) {
+        if (!current.channels.has(label)) {
+          current.ids.set(label, id);
+          current.channels.set(label, this.openChannel(entry.deviceId, label, id, current));
+        }
       }
       const granted = entry.canReply && !current.canReply;
       current.canReply = entry.canReply;
@@ -1000,12 +1079,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   /** A device's channel, negotiated on the id the worker gave. */
   private openChannel(deviceId: string, label: string, id: number, owner: DataChannels): RTCDataChannel {
     const channel = this.peer!.openChannel(label, id, CHANNEL_INIT[label]);
-    const reader = new PacketReader(
-      () => undefined,
-      (body) => this.onMessage?.(body, deviceId),
-      (received, total) => this.onProgress?.(received, total, RequestType.Ipc, deviceId),
-    );
-    owner.readers.push(reader);
+    const reader = this.packetReader(deviceId);
+    owner.readers.set(label, reader);
     channel.addEventListener('message', (event) => {
       try {
         reader.receive(Packet.decode(new Uint8Array(event.data as ArrayBuffer)));
@@ -1015,7 +1090,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     });
     channel.addEventListener('open', () => {
       if (label === '_reliable' && this.dataSubs.get(deviceId) === owner && this.pendingTakes.delete(deviceId)) {
-        sendRequest(this.socket, 'takeControl', { deviceId });
+        sendRequest(this.socket, 'takeControl', { deviceId, reply: true });
       }
       this.changed();
     });
@@ -1026,31 +1101,27 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
   private closeChannels(deviceId: string) {
     const current = this.dataSubs.get(deviceId);
     this.dataSubs.delete(deviceId);
-    for (const channel of current?.channels.values() ?? []) {
-      channel.close();
-    }
-    for (const reader of current?.readers ?? []) {
-      reader.reset();
+    for (const label of [...(current?.channels.keys() ?? [])]) {
+      this.closeChannel(current!, label);
     }
     if (current) {
       this.changed();
     }
   }
 
-  /** Tells the worker the takeover is done once the channels can carry our messages. */
+  private closeChannel(current: DataChannels, label: string) {
+    current.channels.get(label)?.close();
+    current.readers.get(label)?.reset();
+    current.channels.delete(label);
+    current.readers.delete(label);
+    current.ids.delete(label);
+  }
+
+  /** Tells the worker the takeover is done once `_reliable`, and `reply` if listed, are open. Without `reply`, IPC still works. */
   private async confirmControl(deviceId: string, current: DataChannels) {
+    const needed = ['_reliable', 'reply'].map((label) => current.channels.get(label)).filter((channel) => channel !== undefined);
+    await Promise.all(needed.map((channel) => opened(channel)));
     const reliable = current.channels.get('_reliable');
-    if (reliable && reliable.readyState !== 'open') {
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          reliable.removeEventListener('open', done);
-          reliable.removeEventListener('close', done);
-          resolve();
-        };
-        reliable.addEventListener('open', done);
-        reliable.addEventListener('close', done);
-      });
-    }
     if (this.dataSubs.get(deviceId) === current && current.canReply && reliable?.readyState === 'open') {
       sendRequest(this.socket, 'controlReady', { deviceId });
     }
@@ -1093,6 +1164,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         return;
       }
       console.debug(`CloudflareRoom: peer ${state}`);
+      this.checkRequestPath();
       if (state === 'connected') {
         this.sync();
       }
@@ -1166,7 +1238,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
     }
   }
 
-  private snapshot(info: DeviceInfo): RoomDevice {
+  private roomDevice(info: DeviceInfo): RoomDevice {
     const control: RoomControl = {
       controller: viewer(info.controller),
       handover: viewer(info.handover),

@@ -263,6 +263,11 @@ export class Requests {
   }
 
   private expire(requestId: string, entry: Pending): void {
+    const blocked = this.link.blocked();
+    if (blocked) {
+      this.settle(requestId)?.reject(new RequestError(blocked.code, blocked.message, this.deviceId));
+      return;
+    }
     if (entry.retries > 0) {
       entry.retries--;
       this.link.send(entry.packet);

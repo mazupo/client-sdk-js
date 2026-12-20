@@ -263,8 +263,10 @@ async function mqttCamera() {
   console.log("[5] a dropped PeerConnection is reconnecting until it is back");
   peer.setState("disconnected");
   check(camera.status === "reconnecting", "reconnecting");
+  check((camera as any).requestsPaused === true, "requests wait meanwhile");
   peer.setState("connected");
   check(camera.status === "connected", "connected again");
+  check((camera as any).requestsPaused === false, "and time again");
 
   console.log("[6] disconnect closes everything; connect starts over");
   const unanswered = camera.snapshot().catch((error) => error.code);
@@ -346,10 +348,19 @@ async function liveKitRoom() {
   await wait(1);
   check(devices.length === 1, "audio alone does not make a device");
 
-  console.log("[12] sendText goes to the room, sendTextTo to one device");
+  console.log("[12] messages and requests wait for the subscriber's _reliable; sendText goes to the room, sendTextTo to one device");
   const reliable = publisher.channel("_reliable");
   check(!room.canSend(), "nothing before the publisher's channel opens");
   reliable.open();
+  publisher.setState("connected");
+  check(!room.canSend() && !room.canSendTo("cam-1"), "nor before the subscriber's _reliable opens: LiveKit drops what the device sends back before it");
+  check((room as any).requestsPaused === true, "requests wait for it too");
+  const sentBeforeAsk = reliable.sent.length;
+  const asked = room.snapshot("cam-1");
+  check(reliable.sent.length === sentBeforeAsk, "so a request made now waits to go out");
+  const incoming = subscriber.remoteChannel("_reliable");
+  check((room as any).requestsPaused === false && reliable.sent.length === sentBeforeAsk + 1, "and goes out once it opens");
+  const sent = DataPacket.fromBinary(reliable.sent.at(-1)!);
   check(room.canSend() && room.sendText("everyone") === true, "sendText");
   let packet = DataPacket.fromBinary(reliable.sent.at(-1)!);
   check(packet.destinationIdentities.length === 0 && packet.value.case === "user", "to everyone");
@@ -378,7 +389,6 @@ async function liveKitRoom() {
   check(parts.every((part) => part.destinationIdentities.join() === "cam-1"), "each to cam-1");
 
   console.log("[13] a message from a device carries its identity");
-  const incoming = subscriber.remoteChannel("_reliable");
   const fromCam = new DataPacket({
     participantIdentity: "cam-1",
     value: { case: "user", value: new UserPacket({ payload: ipc("hello alice") }) },
@@ -386,6 +396,24 @@ async function liveKitRoom() {
   incoming.receive(fromCam.toBinary());
   await wait(5);
   check(messages.at(-1)?.data === "hello alice" && messages.at(-1)?.deviceId === "cam-1", "onMessage(data, cam-1)");
+  const request = Packet.decode((sent.value.value as UserPacket).payload);
+  check(sent.destinationIdentities.join() === "cam-1" && Boolean(request.requestId && request.request?.takeSnapshot), "snapshot(cam-1) goes to cam-1 alone");
+  const answer = (identity: string, body: Partial<Packet>) => incoming.receive(new DataPacket({
+    participantIdentity: identity,
+    value: { case: "user", value: new UserPacket({ payload: Packet.encode(Packet.create(body)).finish() }) },
+  }).toBinary());
+  for (const [identity, data] of [["bob", [9, 9, 9]], ["cam-1", [1, 2, 3]]] as const) {
+    answer(identity, { requestId: request.requestId, stream: { streamId: `s-${identity}`, header: { totalLength: 3, mimeType: "image/jpeg" } } });
+    answer(identity, { stream: { streamId: `s-${identity}`, chunk: { offset: 0, data: new Uint8Array(data) } } });
+    answer(identity, { stream: { streamId: `s-${identity}`, trailer: { reason: "" } } });
+  }
+  check((await asked) === "data:image/jpeg;base64,AQID", "cam-1's answer resolves it; the same request_id from bob does not");
+  check((room as any).requestsPaused === false, "requests time while both PeerConnections are up");
+  publisher.setState("disconnected");
+  check((room as any).requestsPaused === true, "and wait while the publisher is down");
+  check((room as any).requests("cam-2").paused === true, "also ones made while it is down");
+  publisher.setState("connected");
+  check((room as any).requests("cam-2").paused === false, "and time again once it is back");
 
   console.log("[14] a participant that left is gone from the lists");
   ws.receive("participant", [{ sid: "PA_cam", id: "cam-1", state: "DISCONNECTED" }]);

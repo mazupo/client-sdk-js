@@ -1,9 +1,10 @@
 import { SfuRoom } from '../connection/sfu-room';
 import { DEFAULT } from '../constants';
 import { PublisherPeer } from '../peer/publisher-peer';
-import { ChannelRole, IpcMode, IpcOptions, RequestType, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
+import { ChannelRole, IpcMode, IpcOptions, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
 import { SubscriberPeer } from '../peer/subscriber-peer';
 import { PacketReader } from '../rtc/packet-reader';
+import { RequestLink } from '../rtc/requests';
 import { LiveKitClient, Participant, Quality, RoomInfo, Speaking } from '../signaling/livekit-client';
 import { LiveKitDevice, LiveKitRoomOptions, LiveKitViewer } from './types';
 
@@ -87,6 +88,7 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
       };
       publisher.onOffer = (offer) => client.send('offer', offer.sdp);
       publisher.onReconnectFailed = () => this.giveUp();
+      publisher.onConnectionStateChange = () => this.checkRequestPath();
 
       const subscriber = new SubscriberPeer(config());
       this.subscriber = subscriber;
@@ -97,6 +99,7 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
         this.changed();
       };
       subscriber.onConnectionStateChange = (state) => this.onPeerState(state);
+      subscriber.onDatachannel = () => this.checkRequestPath();
       subscriber.onIceCandidate = (ev) => {
         if (ev.candidate) {
           client.send('trickleSubscriber', JSON.stringify(ev.candidate));
@@ -173,7 +176,13 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
     return this.publisher!.sendToEndpoint(data, mode, options, deviceIds);
   }
 
+  /** What a device sends back comes on the subscriber, and LiveKit drops it until that channel opens. */
   protected deliverable(mode: IpcMode, deviceIds?: string[]): boolean {
+    return this.reaches(mode, deviceIds) && Boolean(this.subscriber?.canSend(mode));
+  }
+
+  /** Whether a message sent now would reach `deviceIds`, or the room. */
+  private reaches(mode: IpcMode, deviceIds?: string[]): boolean {
     if (!this.publisher?.canSend(mode)) {
       return false;
     }
@@ -188,21 +197,37 @@ export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
     const key = `${role}:${from}`;
     let reader = this.readers.get(key);
     if (!reader) {
-      reader = new PacketReader(
-        () => undefined,
-        (body) => this.onMessage?.(body, from),
-        (received, total) => this.onProgress?.(received, total, RequestType.Ipc, from),
-      );
+      reader = this.packetReader(from);
       this.readers.set(key, reader);
     }
     return reader;
+  }
+
+  /** To the device alone. Anyone in the room may ask. */
+  protected requestLink(deviceId: string): RequestLink {
+    return {
+      blocked: () => (this.reaches('reliable', [deviceId])
+        ? undefined
+        : { code: 'not_connected', message: `${deviceId} is not in the room, or the room is not connected.` }),
+      send: (packet) => this.publisher?.send(packet, [deviceId]) ?? false,
+    };
   }
 
   private giveUp(): void {
     this.fail({ code: 'reconnect_failed', message: 'The connection to LiveKit dropped and could not be restored.' });
   }
 
+  /**
+   * Requests go out on the publisher, and their answers come on the subscriber's `_reliable`.
+   * LiveKit drops an answer that comes before it opens.
+   */
+  private checkRequestPath(): void {
+    const subscriber = this.subscriber;
+    this.pauseRequests(this.publisher?.connectionState !== 'connected' || subscriber?.connectionState !== 'connected' || !subscriber?.canSend('reliable'));
+  }
+
   private onPeerState(state: RTCPeerConnectionState): void {
+    this.checkRequestPath();
     if (state === 'connected') {
       this.setStatus('connected');
     } else if ((state === 'disconnected' || state === 'failed') && this.status === 'connected') {

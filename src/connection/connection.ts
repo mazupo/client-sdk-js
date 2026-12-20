@@ -1,9 +1,11 @@
 import { GamepadSampler } from '../gamepad/sampler';
 import { IpcMode, IpcOptions, PeerOptions, RequestType, RtcPeer } from '../peer/rtc-peer';
+import { PacketReader } from '../rtc/packet-reader';
+import { RequestLink, Requests } from '../rtc/requests';
 import { clampJitterBufferTarget } from '../utils/rtc-tools';
 import { ConnectionError, ConnectionOptions, ConnectionStatus, GamepadOptions } from './types';
 
-/** What every connection shares: status, errors, IPC, gamepad, audio and the jitter buffer. */
+/** What every connection shares: status, errors, IPC, requests, gamepad, audio and the jitter buffer. */
 export abstract class Connection {
   onStatus?: (status: ConnectionStatus) => void;
   /** Something went wrong. If the connection gave up, `onStatus('closed')` follows. */
@@ -22,6 +24,10 @@ export abstract class Connection {
   private speakerOn: boolean;
   private jitterBufferTarget?: number | null;
   private sampler?: GamepadSampler;
+  /** By device id. */
+  private readonly requestsById = new Map<string, Requests>();
+  /** The way to the devices is down: no request times out. */
+  private requestsPaused = false;
 
   protected constructor(options: ConnectionOptions, defaults: { timeout: number; isMicOn: boolean }) {
     this.timeout = options.timeout ?? defaults.timeout;
@@ -140,6 +146,49 @@ export abstract class Connection {
 
   protected abstract deliverable(mode: IpcMode, deviceIds?: string[]): boolean;
 
+  /** How a request reaches the device. */
+  protected abstract requestLink(deviceId: string): RequestLink;
+
+  /** The requests to one device. */
+  protected requests(deviceId: string): Requests {
+    let requests = this.requestsById.get(deviceId);
+    if (!requests) {
+      requests = new Requests(deviceId, this.requestLink(deviceId));
+      requests.onProgress = (received, total, type) => this.onProgress?.(received, total, type, deviceId);
+      this.requestsById.set(deviceId, requests);
+      if (this.requestsPaused) {
+        requests.pause();
+      }
+    }
+    return requests;
+  }
+
+  /**
+   * The way to the devices dropped, or came back. While it is down no request times out, and new ones
+   * wait to go out. An answer lost meanwhile is asked for once more after it is back.
+   */
+  protected pauseRequests(paused: boolean): void {
+    if (this.requestsPaused === paused) {
+      return;
+    }
+    this.requestsPaused = paused;
+    this.requestsById.forEach((requests) => (paused ? requests.pause() : requests.resume()));
+  }
+
+  /** Fails the requests to one device, e.g. when this viewer lost control of it. */
+  protected cancelRequests(deviceId: string, code: string, message: string): void {
+    this.requestsById.get(deviceId)?.cancel(code, message);
+  }
+
+  /** Reads one channel from one device: its IPC, and its answers to our requests. */
+  protected packetReader(deviceId: string): PacketReader {
+    return new PacketReader(
+      () => this.requests(deviceId),
+      (body) => this.onMessage?.(body, deviceId),
+      (received, total) => this.onProgress?.(received, total, RequestType.Ipc, deviceId),
+    );
+  }
+
   /** The peer `getStats()` reads. */
   protected receivingPeer(): RtcPeer | undefined {
     return this.peers()[0];
@@ -159,6 +208,11 @@ export abstract class Connection {
       return;
     }
     this.currentStatus = status;
+    if (status === 'closed') {
+      this.requestsById.forEach((requests) => requests.cancel('closed', 'The connection closed.'));
+      this.requestsById.clear();
+      this.requestsPaused = false;
+    }
     this.onStatus?.(status);
   }
 
