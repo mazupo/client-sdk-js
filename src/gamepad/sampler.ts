@@ -1,5 +1,5 @@
 import type { Connection } from '../connection/connection';
-import type { SfuRoom, SfuRoomDevice, SfuRoomViewer } from '../connection/sfu-room';
+import type { AnyDevice, AnyViewer, Room } from '../connection/room';
 import { InputReport } from '../proto/input';
 import { toSnapshot } from './snapshot';
 import {
@@ -242,7 +242,7 @@ export class GamepadSampler {
     const options = { endpoint: this.endpoint, sequence: this.sequence };
     if (this.deviceIds) {
       // Set only by a room's gamepad().
-      const room = this.connection as SfuRoom<SfuRoomDevice, SfuRoomViewer>;
+      const room = this.connection as Room<AnyDevice, AnyViewer>;
       const targets = this.deviceIds.filter((deviceId) => room.canSendTo(deviceId, 'lossy'));
       if (targets.length === 0) {
         return;

@@ -1,10 +1,8 @@
-// CloudflareRoom against a fake worker: the viewer rules a cf-sfu-worker expects, without a
-// browser. fetch, WebSocket, RTCPeerConnection, MediaStream and the clock are all fakes.
+// SfuRoom against a fake worker: the viewer rules a cf-sfu-worker expects, without a
+// browser. fetch, WebSocket, WebRTC and the clock are all fakes.
 //
-// Build and run:
-//   npx esbuild test/cloudflare-room.test.ts --bundle --platform=node --outfile=/tmp/t.cjs && node /tmp/t.cjs
+// Run with: npm test.
 
-import { setImmediate as realSetImmediate } from "node:timers";
 import {
   CloseCode,
   DeviceInfo,
@@ -14,64 +12,17 @@ import {
   ViewerResponse,
 } from "../src/proto/cloudflare";
 import { Packet } from "../src/proto/packet";
-import { CloudflareRoom } from "../src/cloudflare/room";
-import { RoomDevice, RoomViewerInfo } from "../src/cloudflare/types";
+import { SfuRoom } from "../src/sfu/sfu-room";
+import { RoomDevice, RoomViewerInfo } from "../src/sfu/types";
 import { ConnectionError, ConnectionStatus } from "../src/connection/types";
+import { check, run } from "./fakes/check";
+import { advance, flush, stopTimers } from "./fakes/clock";
+import { mic } from "./fakes/microphone";
+import { FakeWebSocket } from "./fakes/web-socket";
+import { FakePeer } from "./fakes/webrtc";
 
-let failures = 0;
-
-function check(ok: boolean, what: string) {
-  console.log((ok ? "  ok   " : "  FAIL ") + what);
-  if (!ok) {
-    failures++;
-  }
-}
-
-// --- clock -----------------------------------------------------------------------------------
-
-let now = 1_000_000;
-let nextTimer = 1;
-const timers: { id: number; at: number; fn: () => void }[] = [];
-(globalThis as any).setTimeout = (fn: () => void, ms = 0) => {
-  const id = nextTimer++;
-  timers.push({ id, at: now + ms, fn });
-  return id;
-};
-(globalThis as any).clearTimeout = (id: number) => {
-  const index = timers.findIndex((timer) => timer.id === id);
-  if (index >= 0) {
-    timers.splice(index, 1);
-  }
-};
+// The heartbeat is not tested here.
 (globalThis as any).setInterval = () => 0;
-(globalThis as any).clearInterval = () => undefined;
-Date.now = () => now;
-Math.random = () => 0;
-
-/** Lets promise chains and handlers run. */
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await new Promise((resolve) => realSetImmediate(resolve));
-  }
-}
-
-/** Moves the clock, running each timer that comes due. */
-async function advance(ms: number) {
-  const end = now + ms;
-  for (;;) {
-    timers.sort((a, b) => a.at - b.at);
-    const timer = timers[0];
-    if (!timer || timer.at > end) {
-      break;
-    }
-    timers.shift();
-    now = timer.at;
-    timer.fn();
-    await flush();
-  }
-  now = end;
-  await flush();
-}
 
 // --- fetch -----------------------------------------------------------------------------------
 
@@ -94,246 +45,31 @@ let tokenHang = false;
 
 // --- WebSocket -------------------------------------------------------------------------------
 
-class Emitter {
-  private listeners = new Map<string, Set<(event: any) => void>>();
-  addEventListener(type: string, fn: (event: any) => void) {
-    if (!this.listeners.has(type)) {
-      this.listeners.set(type, new Set());
-    }
-    this.listeners.get(type)!.add(fn);
+class WorkerSocket extends FakeWebSocket<ViewerRequest, any> {
+  static all: WorkerSocket[] = [];
+  constructor(url: string) {
+    super(url);
+    WorkerSocket.all.push(this);
   }
-  removeEventListener(type: string, fn: (event: any) => void) {
-    this.listeners.get(type)?.delete(fn);
+  protected decode(data: string | Uint8Array) {
+    return typeof data === "string" ? undefined : ViewerRequest.decode(data);
   }
-  dispatch(type: string, event: any = {}) {
-    for (const fn of [...(this.listeners.get(type) ?? [])]) {
-      fn(event);
-    }
-  }
-}
-
-class FakeWebSocket extends Emitter {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  static all: FakeWebSocket[] = [];
-  readyState = FakeWebSocket.CONNECTING;
-  binaryType = "blob";
-  /** Requests the room sent, decoded. */
-  sent: ViewerRequest[] = [];
-  closedBy?: number;
-
-  constructor(public url: string) {
-    super();
-    FakeWebSocket.all.push(this);
-  }
-  send(data: string | Uint8Array) {
-    if (typeof data !== "string") {
-      this.sent.push(ViewerRequest.decode(data));
-    }
-  }
-  close(code = 1000) {
-    this.closedBy = code;
-    this.readyState = FakeWebSocket.CLOSED;
-  }
-  /** The worker accepts the socket. */
-  open() {
-    this.readyState = FakeWebSocket.OPEN;
-    this.dispatch("open");
-  }
-  /** The worker sends a response. */
-  receive(response: Parameters<typeof ViewerResponse.fromPartial>[0]) {
-    const bytes = ViewerResponse.encode(ViewerResponse.fromPartial(response)).finish();
-    this.dispatch("message", { data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
-  }
-  /** The worker closes the socket. */
-  drop(code: number) {
-    this.readyState = FakeWebSocket.CLOSED;
-    this.dispatch("close", { code, reason: "" });
+  protected encode(response: any) {
+    return ViewerResponse.encode(ViewerResponse.fromPartial(response)).finish();
   }
   /** The requests of one kind, e.g. "subscribe". */
   requests<K extends keyof ViewerRequest>(kind: K): NonNullable<ViewerRequest[K]>[] {
     return this.sent.filter((request) => request[kind] !== undefined).map((request) => request[kind]!);
   }
 }
-(globalThis as any).WebSocket = FakeWebSocket;
+(globalThis as any).WebSocket = WorkerSocket;
 
-// --- WebRTC ----------------------------------------------------------------------------------
-
-class FakeChannel extends Emitter {
-  readyState: RTCDataChannelState = "connecting";
-  binaryType = "blob";
-  sent: Uint8Array[] = [];
-  bufferedAmount = 0;
-  constructor(public label: string, public init: RTCDataChannelInit) {
-    super();
-  }
-  send(data: Uint8Array) {
-    this.sent.push(data);
-  }
-  close() {
-    if (this.readyState !== "closed") {
-      this.readyState = "closed";
-      this.dispatch("close");
-    }
-  }
-  open() {
-    this.readyState = "open";
-    this.dispatch("open");
-  }
-  receive(bytes: Uint8Array) {
-    this.dispatch("message", { data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
-  }
-}
-
-class FakeTrack {
-  enabled = true;
-  stopped = false;
-  constructor(public id: string, public kind: string) {}
-  stop() {
-    this.stopped = true;
-  }
-}
-
-class FakePeer extends Emitter {
-  static all: FakePeer[] = [];
-  connectionState: RTCPeerConnectionState = "new";
-  channels: FakeChannel[] = [];
-  transceivers: any[] = [];
-  localDescription: RTCSessionDescriptionInit | null = null;
-  remote: RTCSessionDescriptionInit[] = [];
-  signalingState: RTCSignalingState = "stable";
-  rollbacks = 0;
-  /** Our own microphone, once offered. */
-  micTransceiver: any = null;
-  private offers = 0;
-  constructor(public config: RTCConfiguration) {
-    super();
-    FakePeer.all.push(this);
-  }
-  createDataChannel(label: string, init: RTCDataChannelInit) {
-    const channel = new FakeChannel(label, init);
-    this.channels.push(channel);
-    return channel;
-  }
-  async createOffer() {
-    return { type: "offer", sdp: `offer-${FakePeer.all.indexOf(this)}-${++this.offers}` };
-  }
-  async createAnswer() {
-    return { type: "answer", sdp: `answer-${FakePeer.all.indexOf(this)}` };
-  }
-  async setLocalDescription(description: RTCSessionDescriptionInit) {
-    if (description.type === "rollback") {
-      this.rollbacks++;
-      this.signalingState = "stable";
-      return;
-    }
-    this.localDescription = description;
-    this.signalingState = description.type === "offer" ? "have-local-offer" : "stable";
-    // An offer gives a mid to a transceiver added for it.
-    for (const transceiver of this.transceivers) {
-      if (!transceiver.mid) {
-        transceiver.mid = `mic-${FakePeer.all.indexOf(this)}`;
-      }
-    }
-  }
-  async setRemoteDescription(description: RTCSessionDescriptionInit) {
-    this.remote.push(description);
-    this.signalingState = description.type === "offer" ? "have-remote-offer" : "stable";
-  }
-  addTransceiver(track: FakeTrack, init: RTCRtpTransceiverInit) {
-    const transceiver = {
-      mid: "",
-      direction: init.direction,
-      sender: { track },
-      receiver: { track: null },
-      stopped: false,
-      stop() {
-        this.stopped = true;
-      },
-    };
-    this.transceivers.push(transceiver);
-    this.micTransceiver = transceiver;
-    return transceiver;
-  }
-  getTransceivers() {
-    return this.transceivers;
-  }
-  getReceivers() {
-    return this.transceivers.map((transceiver) => transceiver.receiver);
-  }
-  async getStats() {
-    return new Map();
-  }
-  close() {
-    this.connectionState = "closed";
-  }
-  /** RtcPeer listens through the on* properties, so events go to both. */
-  override dispatch(type: string, event: any = {}) {
-    super.dispatch(type, event);
-    (this as any)[`on${type}`]?.(event);
-  }
-  setState(state: RTCPeerConnectionState) {
-    this.connectionState = state;
-    this.dispatch("connectionstatechange");
-  }
-  /** The SFU's offer added a track on this mid. */
-  addTrack(mid: string, kind = "video") {
-    const receiver = { track: new FakeTrack(`${kind}-${mid}`, kind) };
-    const transceiver = { mid, receiver };
-    this.transceivers.push(transceiver);
-    this.dispatch("track", { receiver, track: receiver.track, transceiver, streams: [] });
-  }
-  channel(label: string) {
-    return this.channels.filter((channel) => channel.label === label).at(-1);
-  }
-}
-(globalThis as any).RTCPeerConnection = FakePeer;
-(globalThis as any).MediaStream = class {
-  constructor(private tracks: FakeTrack[]) {}
-  getTracks() {
-    return this.tracks;
-  }
-  getAudioTracks() {
-    return this.tracks.filter((track) => track.kind === "audio");
-  }
-};
-
-// --- microphone ------------------------------------------------------------------------------
+// --- helpers ---------------------------------------------------------------------------------
 
 /** Our own offers that publish the microphone: the ones with a track. */
 function micOffers(ws: { requests(kind: string): any[] }): any[] {
   return ws.requests("offer").filter((offer) => offer.tracks?.length > 0);
 }
-
-let micResult: "grant" | "deny" = "grant";
-let micRequests = 0;
-/** While true, the browser keeps asking: each request waits for its function in heldMics. */
-let micHold = false;
-const heldMics: (() => void)[] = [];
-/** Every microphone track the browser gave. */
-const micTracks: FakeTrack[] = [];
-Object.defineProperty(globalThis, "navigator", {
-  configurable: true,
-  writable: true,
-  value: {
-    mediaDevices: {
-      async getUserMedia() {
-        micRequests++;
-        if (micResult === "deny") {
-          throw new Error("Permission denied");
-        }
-        const track = new FakeTrack(`mic-${micRequests}`, "audio");
-        micTracks.push(track);
-        const stream = new (globalThis as any).MediaStream([track]);
-        return micHold ? new Promise((resolve) => heldMics.push(() => resolve(stream))) : stream;
-      },
-    },
-  },
-});
-
-// --- helpers ---------------------------------------------------------------------------------
 
 const LIVE = DeviceState.DEVICE_STATE_LIVE;
 const SLEEPING = DeviceState.DEVICE_STATE_SLEEPING;
@@ -349,8 +85,8 @@ function device(deviceId: string, state: DeviceState, generation: number, extra:
 }
 
 interface Setup {
-  room: CloudflareRoom;
-  ws: FakeWebSocket;
+  room: SfuRoom;
+  ws: WorkerSocket;
   pc: FakePeer;
   devices: () => RoomDevice[];
   statuses: ConnectionStatus[];
@@ -364,7 +100,7 @@ async function joinedRoom(
   devices: DeviceInfo[],
   options: { ipc?: boolean; connect?: boolean; microphone?: boolean; viewers?: ({ viewerId: string } & Record<string, unknown>)[] } = {},
 ): Promise<Setup> {
-  const room = new CloudflareRoom({
+  const room = new SfuRoom({
     apiUrl: "https://worker.test/sfu/",
     apiKey: "viewer-key",
     roomId: "lab-a",
@@ -384,7 +120,7 @@ async function joinedRoom(
   room.onMessage = (data, deviceId) => messages.push({ deviceId, text: new TextDecoder().decode(data) });
   room.connect();
   await flush();
-  const ws = FakeWebSocket.all.at(-1)!;
+  const ws = WorkerSocket.all.at(-1)!;
   ws.open();
   ws.receive({
     joined: {
@@ -413,7 +149,7 @@ async function subscribed(setup: Setup, tracks: { deviceId: string; trackName: s
   await flush();
   for (const track of tracks) {
     if (!setup.pc.transceivers.some((transceiver) => transceiver.mid === track.mid)) {
-      setup.pc.addTrack(track.mid);
+      setup.pc.receiveTrack(track.mid);
     }
   }
   setup.ws.receive({ subscribed: { tracks } });
@@ -425,12 +161,12 @@ function ipcText(text: string): Uint8Array {
 }
 
 function reset() {
-  FakeWebSocket.all = [];
+  WorkerSocket.all = [];
   FakePeer.all = [];
   tokenRequests.length = 0;
   tokenStatus = 200;
   tokenHang = false;
-  timers.length = 0;
+  stopTimers();
 }
 
 // --- tests -----------------------------------------------------------------------------------
@@ -445,7 +181,7 @@ async function main() {
     check(request.headers.Authorization === "Bearer viewer-key", "bearer viewer key");
     check(request.body.viewer_id === "alice" && request.body.room_id === "lab-a" && request.body.can_subscribe === true, "viewer_id, room_id, can_subscribe");
     check(!("data_channels" in request.body), "no data_channels without ipc");
-    check(FakeWebSocket.all[0].url === `wss://worker.test/sfu/rtc?access_token=token-1`, "the socket uses the token");
+    check(WorkerSocket.all[0].url === `wss://worker.test/sfu/rtc?access_token=token-1`, "the socket uses the token");
     room.disconnect();
     reset();
     const ipcRoom = await joinedRoom([], { ipc: true });
@@ -624,8 +360,8 @@ async function main() {
     await flush();
     check(setup.statuses.at(-1) === "reconnecting", "reconnecting");
     await advance(1_000);
-    check(tokenRequests.length === 2 && FakeWebSocket.all.length === 2, "a new token and socket after 1 s");
-    const ws2 = FakeWebSocket.all[1];
+    check(tokenRequests.length === 2 && WorkerSocket.all.length === 2, "a new token and socket after 1 s");
+    const ws2 = WorkerSocket.all[1];
     ws2.open();
     ws2.receive({
       joined: {
@@ -649,7 +385,7 @@ async function main() {
     const setup = await joinedRoom([], { connect: false });
     setup.ws.drop(1006);
     await advance(1_000);
-    const ws2 = FakeWebSocket.all[1];
+    const ws2 = WorkerSocket.all[1];
     ws2.open();
     ws2.receive({ joined: { viewerId: "alice", room: "lab-a", resumed: true } });
     await flush();
@@ -666,7 +402,7 @@ async function main() {
     await advance(60_000);
     check(setup.errors.some((error) => error.code === "replaced"), "onError replaced");
     check(setup.statuses.at(-1) === "closed", "closed");
-    check(FakeWebSocket.all.length === 1, "no new socket");
+    check(WorkerSocket.all.length === 1, "no new socket");
     check(setup.devices().length === 0, "no devices");
   }
 
@@ -679,7 +415,7 @@ async function main() {
     check(setup.pc.connectionState === "closed", "PeerConnection closed");
     await advance(1_000);
     check(tokenRequests.length === 2, "a new token");
-    const ws2 = FakeWebSocket.all[1];
+    const ws2 = WorkerSocket.all[1];
     ws2.open();
     ws2.receive({ joined: { viewerId: "alice", room: "lab-a", resumed: false, devices: [device("cam", LIVE, 1)] } });
     await flush();
@@ -789,7 +525,7 @@ async function main() {
   {
     reset();
     tokenStatus = 401;
-    const room = new CloudflareRoom({ apiUrl: "https://worker.test/sfu", apiKey: "wrong", roomId: "lab-a", microphone: false });
+    const room = new SfuRoom({ apiUrl: "https://worker.test/sfu", apiKey: "wrong", roomId: "lab-a", microphone: false });
     const errors: ConnectionError[] = [];
     const statuses: ConnectionStatus[] = [];
     room.onError = (error) => errors.push(error);
@@ -804,7 +540,7 @@ async function main() {
 
     reset();
     tokenHang = true;
-    const waiting = new CloudflareRoom({ apiUrl: "https://worker.test/sfu", apiKey: "viewer-key", roomId: "lab-a", microphone: false });
+    const waiting = new SfuRoom({ apiUrl: "https://worker.test/sfu", apiKey: "viewer-key", roomId: "lab-a", microphone: false });
     const waitErrors: ConnectionError[] = [];
     waiting.onError = (error) => waitErrors.push(error);
     waiting.connect();
@@ -861,8 +597,8 @@ async function main() {
     check(
       JSON.stringify(setup.viewerLists.at(-1)) ===
         JSON.stringify([
-          { viewerId: "alice", ipc: true, away: false, me: true, microphone: false, muted: false },
-          { viewerId: "Bob Lee", ipc: false, away: false, me: false, microphone: false, muted: false },
+          { id: "alice", viewerId: "alice", ipc: true, away: false, me: true, microphone: false, muted: false },
+          { id: "Bob Lee", viewerId: "Bob Lee", ipc: false, away: false, me: false, microphone: false, muted: false },
         ]),
       "joined lists everyone, this viewer marked",
     );
@@ -876,8 +612,8 @@ async function main() {
   console.log("[21] the microphone: offered after our own offer, muted until toggleMic, again on a new PeerConnection");
   {
     reset();
-    micResult = "grant";
-    micRequests = 0;
+    mic.result = "grant";
+    mic.requests = 0;
     const setup = await joinedRoom([], { microphone: true });
     await flush();
     const offers = micOffers(setup.ws);
@@ -900,7 +636,7 @@ async function main() {
     await flush();
     pc2.setState("connected");
     await flush();
-    check(micOffers(setup.ws).length === 2 && micRequests === 1, "offered again on the new PeerConnection, without asking the browser again");
+    check(micOffers(setup.ws).length === 2 && mic.requests === 1, "offered again on the new PeerConnection, without asking the browser again");
     const track = pc2.micTransceiver.sender.track;
     setup.room.disconnect();
     check(track.stopped === true, "disconnect gives the microphone back");
@@ -917,7 +653,7 @@ async function main() {
     const tracks = [{ viewerId: "bob", trackName: "microphone", mid: "7", generation: 1 }];
     setup.ws.receive({ offer: { sdp: "sfu-offer", tracks } });
     await flush();
-    setup.pc.addTrack("7", "audio");
+    setup.pc.receiveTrack("7", "audio");
     setup.ws.receive({ subscribed: { tracks, data: [] } });
     await flush();
     const bob = setup.room.viewers.find((viewer) => viewer.viewerId === "bob");
@@ -932,7 +668,7 @@ async function main() {
   console.log("[23] a full room: the offer is rolled back, and this viewer only listens");
   {
     reset();
-    micResult = "grant";
+    mic.result = "grant";
     const setup = await joinedRoom([], { microphone: true });
     await flush();
     setup.ws.receive({ error: { code: ErrorCode.ERROR_CODE_MICROPHONE_LIMIT, request: "offer", trackName: "microphone", message: "Room lab-a already has 10 microphones." } });
@@ -947,7 +683,7 @@ async function main() {
   console.log("[24] a microphone offer the SFU could not take is tried again later");
   {
     reset();
-    micResult = "grant";
+    mic.result = "grant";
     const setup = await joinedRoom([], { microphone: true });
     await flush();
     setup.ws.receive({ error: { code: ErrorCode.ERROR_CODE_SFU, request: "offer", trackName: "microphone", message: "The SFU did not answer." } });
@@ -963,23 +699,23 @@ async function main() {
   console.log("[25] no microphone from the browser: no onError, and the room goes on");
   {
     reset();
-    micResult = "deny";
+    mic.result = "deny";
     const setup = await joinedRoom([device("cam", LIVE, 1)], { microphone: true });
     await flush();
     check(setup.errors.length === 0, "no onError: it only listens");
     check(micOffers(setup.ws).length === 0, "nothing offered");
     check(setup.ws.requests("subscribe").length === 1, "the device is still subscribed");
-    micResult = "grant";
+    mic.result = "grant";
     setup.room.disconnect();
   }
 
   console.log("[26] microphone: false never asks for it");
   {
     reset();
-    micRequests = 0;
+    mic.requests = 0;
     const setup = await joinedRoom([]);
     await flush();
-    check(micRequests === 0 && micOffers(setup.ws).length === 0, "no getUserMedia, no offer");
+    check(mic.requests === 0 && micOffers(setup.ws).length === 0, "no getUserMedia, no offer");
     setup.room.disconnect();
   }
 
@@ -1004,25 +740,25 @@ async function main() {
   console.log("[28] disconnect while the browser asks for the microphone: that one stops, the next connect asks once");
   {
     reset();
-    micRequests = 0;
-    micTracks.length = 0;
-    micHold = true;
-    const room = new CloudflareRoom({ apiUrl: "https://worker.test/sfu", apiKey: "viewer-key", roomId: "lab-a", microphone: true });
+    mic.requests = 0;
+    mic.tracks.length = 0;
+    mic.hold = true;
+    const room = new SfuRoom({ apiUrl: "https://worker.test/sfu", apiKey: "viewer-key", roomId: "lab-a", microphone: true });
     room.connect();
     await flush();
     room.disconnect();
     room.connect();
     await flush();
-    check(micRequests === 2, "asked again after connect");
-    for (const grant of heldMics.splice(0)) {
+    check(mic.requests === 2, "asked again after connect");
+    for (const grant of mic.held.splice(0)) {
       grant();
     }
     await flush();
-    check(micTracks[0]?.stopped === true, "the first, voided by disconnect, is stopped");
-    check(micTracks[1]?.stopped === false, "the second is kept");
-    micHold = false;
+    check(mic.tracks[0]?.stopped === true, "the first, voided by disconnect, is stopped");
+    check(mic.tracks[1]?.stopped === false, "the second is kept");
+    mic.hold = false;
     room.disconnect();
-    check(micTracks[1]?.stopped === true, "stopped on disconnect");
+    check(mic.tracks[1]?.stopped === true, "stopped on disconnect");
   }
 
   console.log("[29] members carry the newest device info");
@@ -1032,7 +768,7 @@ async function main() {
     setup.ws.receive({ members: { devices: [device("cam", LIVE, 2)] } });
     await flush();
     const cam = setup.devices().find((info) => info.deviceId === "cam");
-    check(cam?.state === "live" && cam?.generation === 2, "the list's info, not the one kept from before");
+    check(cam?.state === "live" && cam?.tracks.length === 1, "the list's info, not the one kept from before");
     setup.room.disconnect();
   }
 
@@ -1073,14 +809,14 @@ async function main() {
     const storage = new Map<string, string>();
     (globalThis as any).sessionStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) };
     const options = { apiUrl: "https://worker.test/sfu", apiKey: "viewer-key", roomId: "lab-a", microphone: false };
-    const random = new CloudflareRoom(options);
+    const random = new SfuRoom(options);
     random.connect();
     await flush();
     check(tokenRequests[0]?.body.secret.length >= 16 && storage.size === 0, "a random viewer id: a secret, not kept");
     random.disconnect();
 
     reset();
-    const own = new CloudflareRoom({ ...options, viewerId: "alice", secret: "kept-by-the-app-0123" });
+    const own = new SfuRoom({ ...options, viewerId: "alice", secret: "kept-by-the-app-0123" });
     own.connect();
     await flush();
     check(tokenRequests[0]?.body.secret === "kept-by-the-app-0123" && storage.size === 0, "the app's own secret, used as it is");
@@ -1088,7 +824,7 @@ async function main() {
 
     let refused = false;
     try {
-      new CloudflareRoom({ ...options, secret: "too-short" });
+      new SfuRoom({ ...options, secret: "too-short" });
     } catch {
       refused = true;
     }
@@ -1106,7 +842,7 @@ async function main() {
     ]);
     setup.ws.drop(1006);
     await advance(1_000);
-    const ws2 = FakeWebSocket.all[1];
+    const ws2 = WorkerSocket.all[1];
     ws2.open();
     ws2.receive({
       joined: {
@@ -1292,7 +1028,7 @@ async function main() {
     reply.close();
     await advance(30_000);
     check(outcome === "", "a request waits while the socket reconnects");
-    const ws2 = FakeWebSocket.all.at(-1)!;
+    const ws2 = WorkerSocket.all.at(-1)!;
     ws2.open();
     ws2.receive({ joined: { viewerId: "alice", room: "lab-a", resumed: true, devices: [device("cam", LIVE, 1, { dataChannels: true })], subscriptions: tracks, data: [data(two, false)] } });
     await flush();
@@ -1357,17 +1093,4 @@ async function main() {
   }
 }
 
-// Node exits with 0 once nothing is left to wait for: a test stuck on a promise must fail instead.
-process.on("beforeExit", () => {
-  console.log("\nstopped before the end: a test waits for something that never comes");
-  process.exit(1);
-});
-
-main().then(() => {
-  if (failures > 0) {
-    console.log(`\n${failures} check(s) failed`);
-    process.exit(1);
-  }
-  console.log("\nall checks passed");
-  process.exit(0);
-});
+run(main);

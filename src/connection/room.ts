@@ -6,27 +6,27 @@ import { QueryFileResponse, RecordingResponse } from '../proto/packet';
 import { DownloadOptions, ListRecordingsOptions } from '../rtc/requests';
 import { generateRequestId } from '../utils/rtc-tools';
 import { Connection } from './connection';
-import { RoomGamepadOptions, SfuRoomOptions } from './types';
+import { RoomGamepadOptions, RoomOptions } from './types';
 
 /** What a room says about each device. */
-export interface SfuRoomDevice {
+export interface AnyDevice {
   deviceId: string;
   /** Its video and audio, once they arrive. */
   stream?: MediaStream;
 }
 
 /** What a room says about each viewer. */
-export interface SfuRoomViewer {
+export interface AnyViewer {
   viewerId: string;
   /** This viewer. */
   me: boolean;
 }
 
 /**
- * A room on an SFU: `LiveKitRoom` and `CloudflareRoom`. It lists who is in the room, sends to one
- * device, and asks one device for snapshots, recordings and files, as `MqttCamera` does.
+ * What `SfuRoom` and `LiveKitRoom` share. A room lists who is in it, sends to one device, and asks
+ * one device for snapshots, recordings and files, as `MqttCamera` does.
  */
-export abstract class SfuRoom<D extends SfuRoomDevice, V extends SfuRoomViewer> extends Connection {
+export abstract class Room<D extends AnyDevice, V extends AnyViewer> extends Connection {
   /** The devices in the room. Called with the whole list after every change. */
   onDevices?: (devices: D[]) => void;
   /** Who is in the room, this viewer included. Called with the whole list after every change. */
@@ -35,7 +35,7 @@ export abstract class SfuRoom<D extends SfuRoomDevice, V extends SfuRoomViewer> 
   readonly roomId: string;
   readonly viewerId: string;
 
-  protected constructor(options: SfuRoomOptions, defaults: { timeout: number; isMicOn: boolean }) {
+  protected constructor(options: RoomOptions, defaults: { timeout: number; isMicOn: boolean }) {
     super(options, defaults);
     if (!options.roomId) {
       throw new Error(`${new.target.name} needs a roomId.`);

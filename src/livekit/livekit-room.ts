@@ -1,4 +1,4 @@
-import { SfuRoom } from '../connection/sfu-room';
+import { Room } from '../connection/room';
 import { DEFAULT } from '../constants';
 import { PublisherPeer } from '../peer/publisher-peer';
 import { ChannelRole, IpcMode, IpcOptions, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
@@ -8,8 +8,12 @@ import { RequestLink } from '../rtc/requests';
 import { LiveKitClient, Participant, Quality, RoomInfo, Speaking } from '../signaling/livekit-client';
 import { LiveKitDevice, LiveKitRoomOptions, LiveKitViewer } from './types';
 
-/** A LiveKit room through a relay: devices publish, this viewer subscribes and sends IPC. With `microphone`, viewers talk. */
-export class LiveKitRoom extends SfuRoom<LiveKitDevice, LiveKitViewer> {
+/**
+ * A LiveKit room through the picamera-hono relay: devices publish, this viewer subscribes and sends IPC.
+ * With `microphone`, viewers talk.
+ * @deprecated The relay goes away. Use `SfuRoom`.
+ */
+export class LiveKitRoom extends Room<LiveKitDevice, LiveKitViewer> {
   /** The room's LiveKit sid and name. */
   onRoomInfo?: (room: RoomInfo) => void;
   /** Connection quality of the participants. */

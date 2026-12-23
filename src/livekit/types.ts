@@ -1,9 +1,9 @@
-import type { SfuRoomOptions } from '../connection/types';
+import type { RoomOptions } from '../connection/types';
 import type { Participant } from '../signaling/livekit-client';
 
 export type { Participant, Quality, RoomInfo, Speaking } from '../signaling/livekit-client';
 
-export interface LiveKitRoomOptions extends SfuRoomOptions {
+export interface LiveKitRoomOptions extends RoomOptions {
   /** The LiveKit relay, e.g. `wss://api.mazupo.com`. Matches pi-webrtc's `--livekit-url`. */
   url: string;
 

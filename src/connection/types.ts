@@ -2,14 +2,14 @@ import type { GamepadSamplerOptions } from '../gamepad/types';
 
 /**
  * - `connecting`: after `connect()`, until the media path is up.
- * - `connected`: MQTT and LiveKit: the PeerConnection is connected. Cloudflare: in the room.
+ * - `connected`: in the room, or over MQTT: the PeerConnection is connected.
  * - `reconnecting`: the connection dropped; it is trying again on its own.
  * - `closed`: before `connect()`, after `disconnect()`, or after it gave up (`onError` says why).
  */
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'closed';
 
 export interface ConnectionError {
-  /** What went wrong, e.g. `timeout`, `reconnect_failed`, `token` or a worker code such as `not_controller`. */
+  /** What went wrong, e.g. `timeout`, `reconnect_failed`, `token` or a server's code such as `not_controller`. */
   code: string;
   message: string;
   /** The device the error is about, if any. */
@@ -31,8 +31,8 @@ export interface ConnectionOptions {
   jitterBufferTarget?: number | null;
 }
 
-/** What LiveKitRoom and CloudflareRoom take besides their own options. */
-export interface SfuRoomOptions extends ConnectionOptions {
+/** What every room takes. */
+export interface RoomOptions extends ConnectionOptions {
   /** The room to join. */
   roomId: string;
   /** Who this viewer is in the room. A random UUID when omitted. */
