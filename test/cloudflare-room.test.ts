@@ -1329,6 +1329,32 @@ async function main() {
     check(outcome === "not_controller", "it fails with not_controller as soon as someone else controls the device");
     setup.room.disconnect();
   }
+
+  console.log("[39] control that comes while the microphone's offer is out is confirmed");
+  {
+    reset();
+    const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true, microphone: true });
+    const tracks = [{ deviceId: "cam", trackName: "video", mid: "1", generation: 1 }];
+    const two = [
+      { label: "_lossy", id: 2 },
+      { label: "_reliable", id: 4 },
+    ];
+    await subscribed(setup, tracks);
+    setup.ws.receive({ subscribed: { tracks, data: [{ deviceId: "cam", generation: 1, channels: two, canReply: false }] } });
+    await flush();
+    check(micOffers(setup.ws).length === 1, "the microphone is offered, and not answered yet");
+    two.forEach(({ label }) => setup.pc.channel(label)!.open());
+    setup.room.takeControl("cam");
+    setup.ws.receive({ subscribed: { tracks, data: [{ deviceId: "cam", generation: 1, channels: [...two, { label: "reply", id: 6 }], canReply: true }] } });
+    await flush();
+    setup.pc.channel("reply")?.open();
+    await flush();
+    check(setup.ws.requests("controlReady").length === 1, "control_ready goes out");
+    setup.ws.receive({ answer: { sdp: "mic-answer" } });
+    await flush();
+    check(setup.pc.remote.at(-1)?.sdp === "mic-answer", "and the microphone's answer still applies");
+    setup.room.disconnect();
+  }
 }
 
 // Node exits with 0 once nothing is left to wait for: a test stuck on a promise must fail instead.
