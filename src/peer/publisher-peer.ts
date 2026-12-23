@@ -29,6 +29,11 @@ export class PublisherPeer extends RtcPeer {
     console.debug("PublisherPeer created.");
   }
 
+  /** Adds the microphone. It goes out with the next offer. */
+  addMicrophone(track: MediaStreamTrack, stream: MediaStream): void {
+    this.peer.addTrack(track, stream);
+  }
+
   /** Sends an encoded Packet on `_reliable`, to `to` only. False if it is not open. */
   send(packet: Uint8Array, to: string[]): boolean {
     return this.sendOn(ChannelRole.Reliable, dataPacket(packet, 'reliable', to));

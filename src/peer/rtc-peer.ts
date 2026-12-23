@@ -225,6 +225,11 @@ export class RtcPeer {
     return this.peer.getTransceivers();
   }
 
+  /** For the next ICE restart. */
+  setIceServers(iceServers: RTCIceServer[], iceTransportPolicy: RTCIceTransportPolicy): void {
+    this.peer.setConfiguration({ ...this.peer.getConfiguration(), iceServers, iceTransportPolicy });
+  }
+
   getStats(selector?: MediaStreamTrack | null): Promise<RTCStatsReport> {
     return this.peer.getStats(selector);
   }
