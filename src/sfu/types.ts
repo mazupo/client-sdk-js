@@ -1,14 +1,14 @@
-import type { SfuRoomOptions } from '../connection/types';
+import type { RoomOptions } from '../connection/types';
 
-/** Reconnecting with the same `viewerId` within 30 s resumes the subscriptions. `timeout` is `0`: keep trying. */
-export interface CloudflareRoomOptions extends SfuRoomOptions {
-  /** The worker's API URL, ending in `/sfu`. The token comes from `POST {apiUrl}/token`. */
+/** `timeout` is `0`: keep trying. */
+export interface SfuRoomOptions extends RoomOptions {
+  /** The server's API URL, e.g. `https://api.mazupo.com/sfu`. */
   apiUrl: string;
 
-  /** A viewer key, from the Connect page of Mazupo Cloud. */
+  /** A viewer key, from Mazupo Cloud's Connect page. */
   apiKey: string;
 
-  /** Open each live device's `_lossy` and `_reliable`, to get its messages and take control. Fixed per connection. */
+  /** Get the devices' messages, and take control of them. Fixed per connection. */
   ipc?: boolean;
 
   /**
@@ -20,7 +20,7 @@ export interface CloudflareRoomOptions extends SfuRoomOptions {
 
 export type DeviceStateName = 'offline' | 'sleeping' | 'waking' | 'live' | 'unknown';
 
-/** A viewer in a room, as the worker names it. */
+/** A viewer in a room. */
 export interface RoomViewer {
   room: string;
   viewerId: string;
@@ -28,10 +28,12 @@ export interface RoomViewer {
 
 /** Someone in the room, as `onViewers` reports them. */
 export interface RoomViewerInfo {
+  /** Unique in the room, e.g. as the key of a list. On some servers two viewers may share a `viewerId`. */
+  id: string;
   viewerId: string;
   /** Joined with `ipc`, so it may take control of devices. */
   ipc: boolean;
-  /** Its connection dropped; it may come back within 30 s. */
+  /** Its connection dropped, and it may still come back. */
   away: boolean;
   /** This viewer. */
   me: boolean;
@@ -46,7 +48,7 @@ export interface RoomViewerInfo {
 export interface RoomControl {
   /** Who controls the device. Unset: nobody. */
   controller?: RoomViewer;
-  /** Who is taking over and has to confirm. */
+  /** Who is taking over, where the server waits until they are ready. */
   handover?: RoomViewer;
   /** In order. The first one takes over next. */
   waiting: RoomViewer[];
@@ -63,17 +65,15 @@ export interface RoomDevice {
   /** The device's `--uid`. */
   deviceId: string;
   state: DeviceStateName;
-  /** Counts the device's publications. It changes when the device publishes again or restarts. */
-  generation: number;
   /** Track names. Set only while live. */
   tracks: string[];
   /** The device's video and audio once subscribed. A new MediaStream only when its tracks change. Names: `trackName()`. */
   stream?: MediaStream;
-  /** Why the device is not playing, e.g. `wake_timeout`, or `viewer_limit` for this publication. */
+  /** Why the device is not playing, e.g. `wake_timeout` or `viewer_limit`. */
   error?: string;
-  /** The device is live with `_lossy` and `_reliable`. */
+  /** The device is live and takes messages. */
   ipc: boolean;
   control: RoomControl;
-  /** This viewer controls the device and its `_reliable` channel is open. */
+  /** This viewer controls the device, and `sendTextTo()` reaches it now. */
   canSend: boolean;
 }

@@ -120,6 +120,8 @@ export interface PeerOptions {
 
 export interface RtcPeerConfig extends RTCConfiguration {
   options: PeerOptions;
+  /** Its owner makes every offer and restarts ICE. By default the peer does both by itself. */
+  manual?: boolean;
 }
 
 /** One RTCPeerConnection for every backend: streams, microphone, speaker, jitter buffer and IPC. */
@@ -174,7 +176,7 @@ export class RtcPeer {
     this.peer.onconnectionstatechange = () => {
       const state = this.peer.connectionState;
       this.onConnectionStateChange?.(state);
-      if (!this.restartsIce()) {
+      if (config.manual) {
         return;
       }
 
@@ -210,11 +212,17 @@ export class RtcPeer {
       this.adoptChannel(role, channel);
     }
 
-    this.peer.onnegotiationneeded = () => this.onNegotiationNeeded();
+    if (!config.manual) {
+      this.peer.onnegotiationneeded = () => this.onNegotiationNeeded();
+    }
   }
 
   get connectionState() {
     return this.peer.connectionState;
+  }
+
+  transceivers(): RTCRtpTransceiver[] {
+    return this.peer.getTransceivers();
   }
 
   getStats(selector?: MediaStreamTrack | null): Promise<RTCStatsReport> {
@@ -270,13 +278,8 @@ export class RtcPeer {
     console.debug("webrtc peer is closed.");
   }
 
-  /** Whether this peer restarts ICE on its own. One whose backend starts a new session instead says no. */
-  protected restartsIce(): boolean {
-    return true;
-  }
-
   /** Offers again when tracks or channels change, once the first offer is out. */
-  protected onNegotiationNeeded(): void {
+  private onNegotiationNeeded(): void {
     try {
       if (!this.negotiationReady) {
         console.debug("onnegotiationneeded: skipped before initial offer is sent");

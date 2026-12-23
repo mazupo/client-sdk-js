@@ -5,7 +5,6 @@ import {
   CameraValueLabels
 } from './constants/camera-property';
 import { Connection } from './connection/connection';
-import { SfuRoom, SfuRoomDevice, SfuRoomViewer } from './connection/sfu-room';
 import {
   ConnectionError,
   ConnectionOptions,
@@ -13,7 +12,6 @@ import {
   GamepadOptions,
   RNMediaStream,
   RoomGamepadOptions,
-  SfuRoomOptions,
 } from './connection/types';
 import { MqttCamera } from './mqtt/mqtt-camera';
 import { MqttCameraOptions } from './mqtt/types';
@@ -28,15 +26,15 @@ import {
   RoomInfo,
   Speaking,
 } from './livekit/types';
-import { CloudflareRoom } from './cloudflare/room';
+import { SfuRoom } from './sfu/sfu-room';
 import {
-  CloudflareRoomOptions,
   DeviceStateName,
   RoomControl,
   RoomDevice,
   RoomViewer,
   RoomViewerInfo,
-} from './cloudflare/types';
+  SfuRoomOptions,
+} from './sfu/types';
 import { GamepadSampler } from './gamepad/sampler';
 import { ChannelRole, IpcMode, RequestType } from './peer/rtc-peer';
 import { FileEntry, QueryFileResponse, RecordingResponse, VideoMode } from './proto/packet';
@@ -51,9 +49,12 @@ export {
   GamepadOptions,
   GamepadSampler,
   SfuRoom,
-  SfuRoomDevice,
   SfuRoomOptions,
-  SfuRoomViewer,
+  DeviceStateName,
+  RoomControl,
+  RoomDevice,
+  RoomViewer,
+  RoomViewerInfo,
   RoomGamepadOptions,
   MqttCamera,
   MqttCameraOptions,
@@ -66,13 +67,6 @@ export {
   Quality,
   RoomInfo,
   Speaking,
-  CloudflareRoom,
-  CloudflareRoomOptions,
-  DeviceStateName,
-  RoomControl,
-  RoomDevice,
-  RoomViewer,
-  RoomViewerInfo,
   CameraControlId,
   CameraControlValue,
   ChannelRole,

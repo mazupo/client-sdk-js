@@ -8,14 +8,7 @@ export class CloudflarePeer extends RtcPeer {
   private microphone?: RTCRtpTransceiver;
 
   constructor(config: RtcPeerConfig) {
-    super(config);
-  }
-
-  protected override restartsIce(): boolean {
-    return false;
-  }
-
-  protected override onNegotiationNeeded(): void {
+    super({ ...config, manual: true });
   }
 
   protected override handleTrack(event: RTCTrackEvent): void {
@@ -50,10 +43,6 @@ export class CloudflarePeer extends RtcPeer {
     const channel = this.peer.createDataChannel(label, { ...init, negotiated: true, id });
     channel.binaryType = "arraybuffer";
     return channel;
-  }
-
-  transceivers(): RTCRtpTransceiver[] {
-    return this.peer.getTransceivers();
   }
 
   get signalingState(): RTCSignalingState {

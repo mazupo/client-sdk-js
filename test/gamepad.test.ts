@@ -5,7 +5,7 @@
 // the display or on the tab being in front.
 
 import { Connection } from '../src/connection/connection';
-import { SfuRoom, SfuRoomDevice, SfuRoomViewer } from '../src/connection/sfu-room';
+import { AnyDevice, AnyViewer, Room } from '../src/connection/room';
 import { IpcMode, IpcOptions, RtcPeer } from '../src/peer/rtc-peer';
 import { GamepadSampler } from '../src/gamepad/sampler';
 import { Button, isPressed, sameSnapshot, toSnapshot } from '../src/gamepad/snapshot';
@@ -349,7 +349,7 @@ async function testConnectionGamepad() {
 }
 
 /** A room that reaches only the devices in `reachable`, and records who each send went to. */
-class FakeRoom extends SfuRoom<SfuRoomDevice, SfuRoomViewer> {
+class FakeRoom extends Room<AnyDevice, AnyViewer> {
   readonly sent: Array<Sent & { to: string[] }> = [];
   reachable = new Set<string>();
 
@@ -357,11 +357,11 @@ class FakeRoom extends SfuRoom<SfuRoomDevice, SfuRoomViewer> {
     super({ roomId: 'lab-a' }, { timeout: 0, isMicOn: false });
   }
 
-  get devices(): SfuRoomDevice[] {
+  get devices(): AnyDevice[] {
     return [];
   }
 
-  get viewers(): SfuRoomViewer[] {
+  get viewers(): AnyViewer[] {
     return [];
   }
 

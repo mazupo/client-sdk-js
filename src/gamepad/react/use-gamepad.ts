@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Connection } from '../../connection/connection';
-import type { SfuRoom, SfuRoomDevice, SfuRoomViewer } from '../../connection/sfu-room';
+import type { AnyDevice, AnyViewer, Room } from '../../connection/room';
 import type { GamepadOptions } from '../../connection/types';
 import { GamepadSampler } from '../sampler';
 import { SuspendReason } from '../types';
@@ -20,7 +20,7 @@ export interface UseGamepadOptions extends GamepadOptions {
   deviceIds?: string[];
 }
 
-type AnyRoom = SfuRoom<SfuRoomDevice, SfuRoomViewer>;
+type AnyRoom = Room<AnyDevice, AnyViewer>;
 
 /** Sends a gamepad to a connection, or only reads it with `null`. State holds only `connected` and `suspended`. */
 export function useGamepad(connection: Connection | null = null, options: UseGamepadOptions = {}): UseGamepadResult {
