@@ -171,3 +171,18 @@ export function generateRequestId(): string {
     hex.slice(10, 16).join('')
   );
 }
+
+/** Sends on a data channel. False if it did not go: the channel is not open, or its queue is full. */
+export function sendOn(channel: RTCDataChannel | undefined, data: Uint8Array<ArrayBuffer>): boolean {
+  if (channel?.readyState !== 'open') {
+    console.warn(`Cannot send on '${channel?.label ?? 'a missing channel'}': it is not open.`);
+    return false;
+  }
+  try {
+    channel.send(data);
+    return true;
+  } catch (err) {
+    console.warn(`Cannot send on '${channel.label}' =>`, err);
+    return false;
+  }
+}

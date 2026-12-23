@@ -21,7 +21,7 @@ import { ChannelRole, IpcMode, IpcOptions, roleInit, RtcPeer } from '../peer/rtc
 import { PacketReader } from '../rtc/packet-reader';
 import { RequestLink } from '../rtc/requests';
 import { sendIpc } from '../rtc/ipc-sender';
-import { generateRequestId } from '../utils/rtc-tools';
+import { generateRequestId, sendOn } from '../utils/rtc-tools';
 import {
   ResponseFrame,
   TokenError,
@@ -318,14 +318,7 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         }
         return undefined;
       },
-      send: (packet) => {
-        const channel = reliable();
-        if (channel?.readyState !== 'open') {
-          return false;
-        }
-        channel.send(packet);
-        return true;
-      },
+      send: (packet) => sendOn(reliable(), packet),
     };
   }
 
