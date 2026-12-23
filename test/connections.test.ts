@@ -61,10 +61,15 @@ class FakeChannel {
   binaryType = "blob";
   bufferedAmount = 0;
   sent: Uint8Array[] = [];
+  /** Its queue takes no more: send() throws, as a browser's does. */
+  full = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
   constructor(public label: string, public init: RTCDataChannelInit) {}
   send(data: Uint8Array) {
+    if (this.full) {
+      throw new DOMException("RTCDataChannel send queue is full", "OperationError");
+    }
     this.sent.push(data);
   }
   close() {
@@ -250,6 +255,13 @@ async function mqttCamera() {
   answer({ stream: { streamId: "s1", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
   answer({ stream: { streamId: "s1", trailer: { reason: "" } } });
   check((await asked) === "data:image/jpeg;base64,AQID", "and the answer on _reliable resolves it");
+  reliable.full = true;
+  check(camera.sendText("no room") === false, "sendText returns false when the browser's queue is full");
+  let lost = false;
+  camera.snapshot().catch(() => (lost = true));
+  await wait(5);
+  check(!lost, "and a request waits, to be asked again");
+  reliable.full = false;
 
   console.log("[4] streams, speaker and jitter buffer");
   peer.track("video", "camera-stream");

@@ -1,5 +1,5 @@
 import { Packet, Request } from "../proto/packet";
-import { clampJitterBufferTarget, CodecType, yieldToEventLoop } from "../utils/rtc-tools";
+import { clampJitterBufferTarget, CodecType, sendOn, yieldToEventLoop } from "../utils/rtc-tools";
 
 export type ChannelLabel = '_lossy' | '_reliable';
 
@@ -345,15 +345,9 @@ export class RtcPeer {
     return this.isChannelOpen(ipcModeToRole(mode));
   }
 
-  /** False if the channel is not open. */
+  /** False if it did not go. */
   protected sendOn(role: ChannelRole, data: Uint8Array<ArrayBuffer>): boolean {
-    const channel = this.channels[role];
-    if (channel?.readyState !== 'open') {
-      console.warn(`Cannot send on '${RoleLabelMap[role]}': channel is not open.`);
-      return false;
-    }
-    channel.send(data);
-    return true;
+    return sendOn(this.channels[role], data);
   }
 
   /** Before each description. The MQTT peer picks its codec here. */
