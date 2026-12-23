@@ -3,6 +3,9 @@ import { Packet } from "../proto/packet";
 import { ChannelRole, RtcPeer, RtcPeerConfig } from "./rtc-peer";
 
 export class SubscriberPeer extends RtcPeer {
+  /** Data from the server itself, not from anyone in the room. */
+  onServerData?: (topic: string | undefined, payload: Uint8Array) => void;
+
   constructor(config: RtcPeerConfig) {
     super(config);
     console.debug("SubscriberPeer created.");
@@ -25,11 +28,23 @@ export class SubscriberPeer extends RtcPeer {
       return;
     }
 
-    const dp = DataPacket.fromBinary(new Uint8Array(buffer));
+    try {
+      this.receive(role, DataPacket.fromBinary(new Uint8Array(buffer)));
+    } catch (err) {
+      console.warn('An unreadable data packet =>', err);
+    }
+  }
+
+  private receive(role: ChannelRole, dp: DataPacket): void {
     if (dp.value?.case !== 'user') {
       return;
     }
     const user = dp.value.value;
-    this.onPacket?.(role, Packet.decode(user.payload), dp.participantIdentity || user.participantIdentity || undefined);
+    const from = dp.participantIdentity || user.participantIdentity || undefined;
+    if (!from && this.onServerData) {
+      this.onServerData(user.topic, user.payload);
+      return;
+    }
+    this.onPacket?.(role, Packet.decode(user.payload), from);
   }
 }

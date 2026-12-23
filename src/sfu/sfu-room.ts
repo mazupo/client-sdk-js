@@ -1,5 +1,6 @@
 import { CloudflareSession } from '../cloudflare/session';
 import { Room } from '../connection/room';
+import { LiveKitSession } from '../livekit/session';
 import { IpcMode, IpcOptions, RtcPeer } from '../peer/rtc-peer';
 import { RequestLink } from '../rtc/requests';
 import { generateRequestId } from '../utils/rtc-tools';
@@ -176,6 +177,10 @@ export class SfuRoom extends Room<RoomDevice, RoomViewerInfo> {
   protected requestLink(deviceId: string): RequestLink {
     return {
       blocked: () => {
+        // It waits until the room is back, and this is asked again.
+        if (this.status === 'reconnecting' && this.controlled.has(deviceId)) {
+          return undefined;
+        }
         if (!this.deliverable('reliable', [deviceId])) {
           return { code: 'not_controller', message: `Take control of ${deviceId} first, and wait until it is yours.` };
         }
@@ -262,6 +267,8 @@ export class SfuRoom extends Room<RoomDevice, RoomViewerInfo> {
     switch (kind) {
       case undefined:
         return new CloudflareSession(this.host);
+      case 'livekit':
+        return new LiveKitSession(this.host);
       default:
         return undefined;
     }
