@@ -633,8 +633,8 @@ export class CloudflareRoom extends SfuRoom<RoomDevice, RoomViewerInfo> {
         break;
       }
       case 'subscribed': {
-        // About the session our pending offer replaces.
-        if (this.ownOffers > 0) {
+        // About the session our pending offer replaces. The microphone's offer replaces none.
+        if (this.ownOffers > 0 && !this.micPending) {
           break;
         }
         const message = frame.message;
