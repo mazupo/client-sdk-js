@@ -1,8 +1,34 @@
 # Migrating from 4.x to 5.0
 
-5.0 moves every message onto two DataChannels. Snapshots, recordings and files return Promises, and work in rooms too.
+5.0 moves every message onto two DataChannels. Snapshots, recordings and files return Promises, and work in rooms too. `CloudflareRoom` is now `SfuRoom`, the only room class: `LiveKitRoom` is gone.
 
 Update the device and the SDK together. Requests from a 5.0 SDK need pi-webrtc 5, and a 4.x SDK gets no answers from a pi-webrtc 5 device. IPC messages still work across versions.
+
+## CloudflareRoom is now SfuRoom
+
+`SfuRoom` takes the same options, and works the same.
+
+| 4.x | 5.0 |
+| --- | --- |
+| `new CloudflareRoom(options)` | `new SfuRoom(options)` |
+| The type `CloudflareRoomOptions` | `SfuRoomOptions` |
+| The type `SfuRoom`, which both rooms shared | The class `SfuRoom` |
+| The types `SfuRoomDevice` and `SfuRoomViewer` | `RoomDevice` and `RoomViewerInfo` |
+| `viewer.viewerId` as the key of a list | `viewer.id`. Some servers let two viewers have the same `viewerId`. |
+| `device.generation` | Gone. A new `stream` tells you that the device streams again. |
+
+## LiveKitRoom is gone
+
+An app no longer connects to a LiveKit server with its key. Move to `SfuRoom` and a [Mazupo Cloud room](guides/rooms.md): the server signs each viewer's token.
+
+| 4.x | 5.0 |
+| --- | --- |
+| `new LiveKitRoom({ url, apiKey, roomId })` | `new SfuRoom({ apiUrl, apiKey, roomId })`, with a viewer key |
+| Anyone in the room can send to a device | Pass `ipc: true`, and [take control](reference/sfu-room.md#takecontrol) of the device first |
+| `onError` with the code `left` | Gone. `SfuRoom` connects again by itself. |
+| `onRoomInfo`, `onQuality`, `onSpeaking` | Gone. |
+
+To keep your LiveKit server for now, stay on 4.x: `npm install @mazupo/client@4`.
 
 ## Requests return Promises
 
@@ -28,9 +54,7 @@ A request that fails rejects with a `RequestError`, which has a `code`, a `messa
 
 ## In a room
 
-`LiveKitRoom` and `CloudflareRoom` have the same methods, with the device first: `room.snapshot('cam-1')`. In a `CloudflareRoom`, take control of the device first.
-
-In a `LiveKitRoom`, `canSend()` and `canSendTo()` turn `true` a little later now: once what the device sends back can reach you too. LiveKit drops it before that.
+Rooms have the same methods, with the device first: `room.snapshot('cam-1')`. In an `SfuRoom`, take control of the device first.
 
 ## onProgress
 
@@ -44,6 +68,6 @@ In a `LiveKitRoom`, `canSend()` and `canSendTo()` turn `true` a little later now
 | `ChannelRole.Lossy`, `ChannelRole.Reliable` | The same, on SCTP ids 2 and 3. |
 | Wait for `ChannelRole.Command` before a request | Wait for `ChannelRole.Reliable`. A request before it opens fails with `not_connected`. |
 
-An IPC message over 14 KiB now goes in parts of 14 KiB on every connection, as the device sends them. Before, only a message over 64 KiB went in parts, and never over LiveKit, which drops a message over 15 KiB.
+An IPC message over 14 KiB now goes in parts of 14 KiB on every connection, as the device sends them. Before, only a message over 64 KiB went in parts.
 
 On `lossy`, or to an endpoint, a message over 14 KiB is refused, and `sendText()` or `sendData()` returns `false`. In 4.x the limit was 64 KiB, and they returned `true`.

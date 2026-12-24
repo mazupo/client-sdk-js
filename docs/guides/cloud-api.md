@@ -186,10 +186,10 @@ curl https://cloud.mazupo.com/api/v1/rooms/yard/token \
 Your page passes it to the SDK as it is:
 
 ```javascript
-import { CloudflareRoom } from '@mazupo/client';
+import { SfuRoom } from '@mazupo/client';
 
 const answer = await fetch('/my-server/room/yard').then((response) => response.json());
-const room = new CloudflareRoom({ ...answer, ipc: true });
+const room = new SfuRoom({ ...answer, ipc: true });
 room.onDevices = (devices) => { /* ... */ };
 room.connect();
 ```
@@ -198,7 +198,7 @@ room.connect();
 - When the key ends, whoever watches with it is disconnected. Ask for a new one before that.
 - The key can watch the room and control its devices.
 
-See [Cloudflare Realtime](cloudflare.md) for what your page can do in a room.
+See [Rooms](rooms.md) for what your page can do in a room.
 
 ## Errors
 

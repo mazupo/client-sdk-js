@@ -2,11 +2,13 @@
 
 4.0 replaces `PiCamera` with one class for each way to connect. All of them share one API for the status, IPC, gamepad, microphone and speaker.
 
+5.0 renamed `CloudflareRoom` to `SfuRoom`, and removed `LiveKitRoom`: after this page, read [Migrating from 4.x](migrating-from-4x.md).
+
 | 3.x | 4.0 |
 | --- | --- |
 | `new PiCamera({ signaling: 'mqtt', ... })` | `new MqttCamera({ ... })` |
 | `new PiCamera({ signaling: 'livekit', ... })` | `new LiveKitRoom({ ... })` |
-| `new PiCamera({ signaling: 'cloudflare', ... })` | `new CloudflareRoom({ ... })`, with the [hosted worker](guides/cloudflare.md) |
+| `new PiCamera({ signaling: 'cloudflare', ... })` | `new CloudflareRoom({ ... })`, with a [Mazupo Cloud room](guides/rooms.md) |
 
 ## MQTT
 
@@ -102,7 +104,7 @@ The React hook takes the connection first: `useGamepad({ camera })` becomes `use
 
 ## Cloudflare
 
-In 4.0, `CloudflareRoom` watches a whole room of devices through the [hosted worker](guides/cloudflare.md).
+In 4.0, `CloudflareRoom` watches a whole room of devices through the [hosted worker](guides/rooms.md).
 
 These are gone: the `apiUrl` and `apiKey` options of `PiCamera`, `refresh()`, `onDeviceSession`, and the `DeviceSession` and `ApiConnectionOptions` types.
 
@@ -146,4 +148,4 @@ room.connect();
 
 To watch only one device, put it in a room of its own: start the device with a room that no other device joins.
 
-New tracks play without `refresh()`. With `ipc: true`, you can send messages to a device you control. See [Send messages to a device](guides/cloudflare.md#send-messages-to-a-device).
+New tracks play without `refresh()`. With `ipc: true`, you can send messages to a device you control. See [Send messages to a device](guides/rooms.md#send-messages-to-a-device).

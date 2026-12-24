@@ -4,7 +4,7 @@ Send a gamepad from the browser to the device. pi-webrtc writes it to a Unix soc
 
 The device must run pi-webrtc with `--enable-gamepad`. Without it, the readings are sent but dropped.
 
-Every connection has `gamepad()`: `MqttCamera`, `LiveKitRoom` and `CloudflareRoom`.
+Every connection has `gamepad()`: `SfuRoom` and `MqttCamera`.
 
 ## Plain JavaScript
 
@@ -40,12 +40,12 @@ camera.connect();
 
 ## In a room
 
-In a room, the gamepad goes where `sendText()` goes. In a `CloudflareRoom`, that is every device that you control. Take control first. To drive only some of them, pass `deviceIds`:
+In a room, the gamepad goes where `sendText()` goes. In an `SfuRoom`, that is every device that you control. Take control first. To drive only some of them, pass `deviceIds`:
 
 ```javascript
-import { CloudflareRoom } from '@mazupo/client';
+import { SfuRoom } from '@mazupo/client';
 
-const room = new CloudflareRoom({
+const room = new SfuRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
   apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
