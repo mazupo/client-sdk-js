@@ -39,9 +39,9 @@ Watch your Mazupo Cloud room in your own web page.
 4. `src/main.js`:
 
    ```javascript
-   import { CloudflareRoom } from '@mazupo/client';
+   import { SfuRoom } from '@mazupo/client';
 
-   const room = new CloudflareRoom({
+   const room = new SfuRoom({
      apiUrl: 'https://api.mazupo.com/sfu',
      apiKey: import.meta.env.VITE_MAZUPO_VIEWER_KEY,
      roomId: 'yard', // your room
@@ -86,16 +86,15 @@ Anyone who opens the page can read the key. Keep the page private, or use a shar
 
 - [Quick Start](docs/quick-start.md): watch a Mazupo Cloud room in your own page.
 - [Guides](docs/guides/README.md): one complete example for each task.
-- [API Reference](docs/reference/README.md): `CloudflareRoom`, `MqttCamera`, `LiveKitRoom`, DataChannels and the gamepad.
-- [Migrating from 4.x](docs/migrating-from-4x.md): snapshots, recordings and files return Promises, work in rooms too, and need pi-webrtc 5.
+- [API Reference](docs/reference/README.md): `SfuRoom`, `MqttCamera`, DataChannels and the gamepad.
+- [Migrating from 4.x](docs/migrating-from-4x.md): `CloudflareRoom` became `SfuRoom`, `LiveKitRoom` is gone, and snapshots, recordings and files return Promises. Needs pi-webrtc 5.
 - [Migrating from 3.x](docs/migrating-from-3x.md): `PiCamera` became `MqttCamera` and `LiveKitRoom`, and Cloudflare Realtime moved to `CloudflareRoom`.
 - [Migrating from 2.x](docs/migrating-from-2x.md): renamed exports, the new wire protocol, and what it means for your device.
 
 ## Examples
 
-- [Watch a room through Cloudflare Realtime](docs/guides/cloudflare.md): every device in a room, with nothing to host, and control one of them.
+- [Watch a room](docs/guides/rooms.md): every device in a room, control one of them, and talk with the other viewers.
 - [Watch one device over MQTT](docs/guides/mqtt.md): peer to peer, in a web page or in React Native.
-- [Watch a LiveKit room](docs/guides/livekit.md): many viewers, one uplink.
 - [Trade buffering for latency](docs/guides/latency.md): `jitterBufferTarget` and how to measure it.
 - [Cap the bitrate](docs/guides/bandwidth.md): `maxBitrate` for small tiles and metered links.
 - [Drive a device with a gamepad](docs/guides/gamepad.md): read a controller and send each reading to the device, in JavaScript or React.

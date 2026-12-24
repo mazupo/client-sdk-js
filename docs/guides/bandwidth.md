@@ -38,7 +38,7 @@ The scene was mostly still. A busy scene drops to a lower resolution sooner.
 
 ## Limits
 
-- It works with `MqttCamera` only. There, each viewer has its own connection and encoder on the device. In a `LiveKitRoom` or `CloudflareRoom`, all viewers share one stream: set `--max-bitrate` on the device instead.
+- It works with `MqttCamera` only. There, each viewer has its own connection and encoder on the device. In a room, all viewers share one stream: set `--max-bitrate` on the device instead.
 - You set it when you create the camera. To change it, call `disconnect()`, and connect a new `MqttCamera` with the new value.
 - The device's own `--max-bitrate` still applies. The lower of the two wins.
 

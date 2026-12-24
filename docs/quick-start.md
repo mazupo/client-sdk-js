@@ -29,9 +29,9 @@ VITE_MAZUPO_VIEWER_KEY=your-viewer-key
 `src/main.js`:
 
 ```javascript
-import { CloudflareRoom } from '@mazupo/client';
+import { SfuRoom } from '@mazupo/client';
 
-const room = new CloudflareRoom({
+const room = new SfuRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
   apiKey: import.meta.env.VITE_MAZUPO_VIEWER_KEY,
   roomId: 'yard', // your room
@@ -75,6 +75,6 @@ Give it this page as Markdown: `https://mazupo.com/llms.mdx/docs/client-sdk-js/q
 
 ## Next steps
 
-- [Cloudflare Realtime](guides/cloudflare.md): control, voice, and more cameras.
+- [Rooms](guides/rooms.md): control, voice, and more cameras.
 - [MQTT](guides/mqtt.md): peer to peer, without Mazupo Cloud.
-- [CloudflareRoom](reference/cloudflare-room.md): every option, event and method.
+- [SfuRoom](reference/sfu-room.md): every option, event and method.

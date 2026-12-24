@@ -53,4 +53,4 @@ setInterval(async () => {
 }, 2000);
 ```
 
-See [setJitterBufferTarget](../reference/connection.md#setjitterbuffertarget) for the browser support. `LiveKitRoom` and `CloudflareRoom` take `jitterBufferTarget` too.
+See [setJitterBufferTarget](../reference/connection.md#setjitterbuffertarget) for the browser support. A room takes `jitterBufferTarget` too.

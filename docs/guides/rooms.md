@@ -1,6 +1,6 @@
-# Cloudflare Realtime
+# Rooms
 
-Use `CloudflareRoom` to watch every device in a room on [Mazupo Cloud](https://cloud.mazupo.com). A device streams only while someone watches its room.
+Use `SfuRoom` to watch every device in a room on [Mazupo Cloud](https://cloud.mazupo.com). A device streams only while someone watches its room.
 
 New here? Start with the [Quick Start](../quick-start.md).
 
@@ -14,9 +14,9 @@ A viewer key can watch and control its rooms, so do not put it in a public page.
 ## Watch a room
 
 ```javascript
-import { CloudflareRoom } from '@mazupo/client';
+import { SfuRoom } from '@mazupo/client';
 
-const room = new CloudflareRoom({
+const room = new SfuRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
   apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
@@ -55,7 +55,7 @@ room.connect();
 
 Each device has a `state`:
 
-- `offline`: the device is not connected to the worker.
+- `offline`: the device is not connected.
 - `sleeping`: the device is connected, and nobody watches it.
 - `waking`: the device is starting to stream.
 - `live`: the device streams. Its `stream` comes soon after.
@@ -99,12 +99,12 @@ A tile stays with its track. If the track gets a new name, only the label change
 
 ## Send messages to a device
 
-With `ipc: true`, the room also opens each device's IPC channels, `_lossy` and `_reliable`. Messages from a device arrive in `onMessage`. The device must run with `--enable-ipc`.
+With `ipc: true`, messages from the devices arrive in `onMessage`, and you can send to a device that you control. The device must run with `--enable-ipc`.
 
-Only the viewer that controls a device can send to it. Others wait in line.
+One viewer at a time controls a device. Others wait in line.
 
 ```javascript
-const room = new CloudflareRoom({
+const room = new SfuRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
   apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
@@ -153,10 +153,10 @@ const voices = document.getElementById('voices');
 room.onViewers = (viewers) => {
   for (const viewer of viewers) {
     if (viewer.me) continue;
-    let audio = document.getElementById(`voice-${viewer.viewerId}`);
+    let audio = document.getElementById(`voice-${viewer.id}`);
     if (!audio) {
       audio = document.createElement('audio');
-      audio.id = `voice-${viewer.viewerId}`;
+      audio.id = `voice-${viewer.id}`;
       audio.autoplay = true;
       voices.append(audio);
     }
@@ -186,7 +186,7 @@ See [Gamepad](gamepad.md) for more.
 
 ## Keep the viewer after a reload
 
-Each `CloudflareRoom` has a random `viewerId`. To keep the same viewer after a page reload, save the id and pass it again. If you connect again within 30 seconds, the room keeps your streams and your control.
+Each `SfuRoom` has a random `viewerId`. To come back as the same viewer after a page reload, save the id and pass it again. Control does not come back with you: call `takeControl()` again.
 
 ```javascript
 let viewerId = sessionStorage.getItem('viewerId');
@@ -195,7 +195,7 @@ if (!viewerId) {
   sessionStorage.setItem('viewerId', viewerId);
 }
 
-const room = new CloudflareRoom({
+const room = new SfuRoom({
   apiUrl: 'https://api.mazupo.com/sfu',
   apiKey: 'YOUR_VIEWER_KEY',
   roomId: 'your-room',
@@ -203,14 +203,14 @@ const room = new CloudflareRoom({
 });
 ```
 
-Use one id per tab. The room keeps a secret for the id in `sessionStorage`. Another tab with the same id gets `viewer_id_in_use`.
+Use one id per tab. The room keeps a secret for the id in `sessionStorage`, so another tab cannot take your place. It may get `viewer_id_in_use`.
 
 Without `sessionStorage`, as in React Native, also pass `secret`: a random string of 16 or more characters that you keep with the id.
 
 ## What the room does for you
 
-- It reconnects after the network drops, and it gets a new access token each time.
-- It makes a new connection to the SFU when the old one fails, for example after a network change.
-- After a reload, it carries on where it left off.
+- It reconnects after the network drops or changes, until you call `disconnect()`.
+- It asks for each new device and each new track, and drops those that are gone.
+- It sends your voice only to your room.
 
-See [CloudflareRoom](../reference/cloudflare-room.md) for every option, event and method.
+See [SfuRoom](../reference/sfu-room.md) for every option, event and method.
