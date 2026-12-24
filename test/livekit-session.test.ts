@@ -416,6 +416,31 @@ async function main() {
     await setup.data("d_far", packet({ raw: new TextEncoder().encode("not for you") }));
     check(setup.messages.join() === "cam: hello", "only cam's message arrives");
 
+    const reliable = setup.publisher.channel("_reliable")!;
+    const before = reliable.sent.length;
+    const large = new Uint8Array(30 * 1024).fill(7);
+    check(setup.room.sendDataTo("cam", large) && setup.room.sendTextTo("cam", "after it"), "a 30 KiB message, and a short one right after");
+    large.fill(0); // the app reuses its buffer at once
+    await flush();
+    const parts = reliable.sent.slice(before);
+    const packets = parts.map((part) => DataPacket.fromBinary(part));
+    const bodies = packets.map((part) => Packet.decode((part.value.value as UserPacket).payload));
+    check(parts.length === 6 && parts.every((part) => part.length < 15 * 1024), "goes in parts that LiveKit takes");
+    check(bodies.slice(1, 4).every((body) => body.stream!.chunk!.data.every((byte) => byte === 7)), "with what it held when it was sent");
+    check(text(bodies[5].raw) === "after it", "and the short one after them");
+    check(packets.every((part) => part.destinationIdentities.join() === "d_cam"), "each to cam alone");
+
+    const answered = setup.room.snapshot("cam");
+    const question = DataPacket.fromBinary(reliable.sent.at(-1)!);
+    const { requestId } = Packet.decode((question.value.value as UserPacket).payload);
+    check(question.destinationIdentities.join() === "d_cam", "a request goes to cam alone");
+    for (const [from, bytes] of [["d_cam-2", [9, 9, 9]], ["d_cam", [1, 2, 3]]] as const) {
+      await setup.data(from, packet({ requestId, stream: { streamId: from, header: { totalLength: 3, mimeType: "image/jpeg" } } }));
+      await setup.data(from, packet({ stream: { streamId: from, chunk: { offset: 0, data: new Uint8Array(bytes) } } }));
+      await setup.data(from, packet({ stream: { streamId: from, trailer: { reason: "" } } }));
+    }
+    check((await answered) === "data:image/jpeg;base64,AQID", "and only cam's answer resolves it");
+
     const picture = setup.room.snapshot("cam").then(() => "resolved", (error) => error.code);
     await setup.tell(roomMessage({ devices: ["cam", "cam-2"], viewers: [ME, BOB], line: [BOB] }));
     check((await picture) === "not_controller", "a request fails once control is lost");

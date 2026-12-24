@@ -15,17 +15,6 @@ import {
 } from './connection/types';
 import { MqttCamera } from './mqtt/mqtt-camera';
 import { MqttCameraOptions } from './mqtt/types';
-import { LiveKitRoom } from './livekit/livekit-room';
-import {
-  LiveKitDevice,
-  LiveKitParticipantState,
-  LiveKitRoomOptions,
-  LiveKitViewer,
-  Participant,
-  Quality,
-  RoomInfo,
-  Speaking,
-} from './livekit/types';
 import { SfuRoom } from './sfu/sfu-room';
 import {
   DeviceStateName,
@@ -58,15 +47,6 @@ export {
   RoomGamepadOptions,
   MqttCamera,
   MqttCameraOptions,
-  LiveKitRoom,
-  LiveKitRoomOptions,
-  LiveKitDevice,
-  LiveKitViewer,
-  LiveKitParticipantState,
-  Participant,
-  Quality,
-  RoomInfo,
-  Speaking,
   CameraControlId,
   CameraControlValue,
   ChannelRole,

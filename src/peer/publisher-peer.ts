@@ -39,34 +39,23 @@ export class PublisherPeer extends RtcPeer {
     return this.sendOn(ChannelRole.Reliable, dataPacket(packet, 'reliable', to));
   }
 
-  sendText = (msg: string, mode: IpcMode = 'reliable') => {
-    this.sendData(new TextEncoder().encode(msg), mode);
-  }
-
-  sendData = (binary: Uint8Array, mode: IpcMode = 'reliable') => {
-    this.sendToEndpoint(binary, mode);
-  }
-
-  /**
-   * @internal Addressed send, for whatever encodes for a named endpoint. `to` names the
-   * participants that get it; everyone in the room does without it.
-   */
-  sendToEndpoint = (binary: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions, to?: string[]) => {
+  /** Sends an IPC message to `to` only. False if it did not go. */
+  sendToEndpoint(binary: Uint8Array, mode: IpcMode, options: IpcOptions | undefined, to: string[]): boolean {
     return sendIpc({ channel: this.channel(ipcModeToRole(mode)), wrap: (packet) => dataPacket(packet, mode, to) }, binary, mode, options);
   }
 }
 
-/** One Packet in a LiveKit data packet, to `to` or to everyone. */
-function dataPacket(payload: Uint8Array, mode: IpcMode, to?: string[]): Uint8Array<ArrayBuffer> {
+/** One Packet in a LiveKit data packet. LiveKit sends it to everyone when `to` is empty. */
+function dataPacket(payload: Uint8Array, mode: IpcMode, to: string[]): Uint8Array<ArrayBuffer> {
   const packet = new DataPacket({
     kind: mode === 'lossy' ? DataPacket_Kind.LOSSY : DataPacket_Kind.RELIABLE,
-    destinationIdentities: to ?? [],
+    destinationIdentities: to,
     value: {
       case: 'user',
       value: new UserPacket({
         payload,
         topic: 'ipc_topic',
-        destinationIdentities: to ?? [],
+        destinationIdentities: to,
       })
     }
   });
