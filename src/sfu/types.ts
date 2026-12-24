@@ -1,12 +1,21 @@
-import type { RoomOptions } from '../connection/types';
+import type { ConnectionOptions } from '../connection/types';
 
 /** `timeout` is `0`: keep trying. */
-export interface SfuRoomOptions extends RoomOptions {
+export interface SfuRoomOptions extends ConnectionOptions {
   /** The server's API URL, e.g. `https://api.mazupo.com/sfu`. */
   apiUrl: string;
 
   /** A viewer key, from Mazupo Cloud's Connect page. */
   apiKey: string;
+
+  /** The room to join. */
+  roomId: string;
+
+  /** Who this viewer is in the room. A random UUID when omitted. */
+  viewerId?: string;
+
+  /** Talk with the other viewers: publish the microphone, muted until `toggleMic()`. `true` by default; `false` only listens. */
+  microphone?: boolean;
 
   /** Get the devices' messages, and take control of them. Fixed per connection. */
   ipc?: boolean;

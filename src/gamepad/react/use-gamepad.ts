@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Connection } from '../../connection/connection';
-import type { AnyDevice, AnyViewer, Room } from '../../connection/room';
 import type { GamepadOptions } from '../../connection/types';
+import type { SfuRoom } from '../../sfu/sfu-room';
 import { GamepadSampler } from '../sampler';
 import { SuspendReason } from '../types';
 
@@ -19,8 +19,6 @@ export interface UseGamepadOptions extends GamepadOptions {
   /** In a room, only these devices. By default the gamepad goes where `sendText()` goes. */
   deviceIds?: string[];
 }
-
-type AnyRoom = Room<AnyDevice, AnyViewer>;
 
 /** Sends a gamepad to a connection, or only reads it with `null`. State holds only `connected` and `suspended`. */
 export function useGamepad(connection: Connection | null = null, options: UseGamepadOptions = {}): UseGamepadResult {
@@ -46,7 +44,7 @@ export function useGamepad(connection: Connection | null = null, options: UseGam
   const devicesKey = deviceIds?.join('\n');
   useEffect(() => {
     if (connection && 'sendTextTo' in connection) {
-      (connection as AnyRoom).gamepad({ deviceIds });
+      (connection as SfuRoom).gamepad({ deviceIds });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, devicesKey]);

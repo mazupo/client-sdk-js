@@ -1,8 +1,13 @@
 import { CloudflareSession } from '../cloudflare/session';
-import { Room } from '../connection/room';
+import { Connection } from '../connection/connection';
+import { RoomGamepadOptions } from '../connection/types';
+import { CameraControlValue } from '../constants/camera-property';
+import { GamepadSampler } from '../gamepad/sampler';
 import { LiveKitSession } from '../livekit/session';
 import { IpcMode, IpcOptions, RtcPeer } from '../peer/rtc-peer';
-import { RequestLink } from '../rtc/requests';
+import { CameraControlId } from '../proto/camera_control';
+import { QueryFileResponse, RecordingResponse } from '../proto/packet';
+import { DownloadOptions, ListRecordingsOptions, RequestLink } from '../rtc/requests';
 import { generateRequestId } from '../utils/rtc-tools';
 import { Access, ApiError, postApi } from './api';
 import { Microphone } from './microphone';
@@ -35,10 +40,18 @@ function viewerSecret(viewerId: string): string {
 
 /**
  * Watches every device in one room. With `ipc`, it gets the devices' messages, and the viewer in
- * control of a device can send to it. With `microphone` (the default), viewers talk to each other.
- * It reconnects until `disconnect()`.
+ * control of a device can send to it, and ask it for snapshots, recordings and files. With
+ * `microphone` (the default), viewers talk to each other. It reconnects until `disconnect()`.
  */
-export class SfuRoom extends Room<RoomDevice, RoomViewerInfo> {
+export class SfuRoom extends Connection {
+  /** The devices in the room. Called with the whole list after every change. */
+  onDevices?: (devices: RoomDevice[]) => void;
+  /** Who is in the room, this viewer included. Called with the whole list after every change. */
+  onViewers?: (viewers: RoomViewerInfo[]) => void;
+
+  readonly roomId: string;
+  readonly viewerId: string;
+
   private readonly apiUrl: string;
   private readonly apiKey: string;
   private readonly ipc: boolean;
@@ -65,9 +78,11 @@ export class SfuRoom extends Room<RoomDevice, RoomViewerInfo> {
 
   constructor(options: SfuRoomOptions) {
     super(options, { timeout: 0, isMicOn: false });
-    if (!options.apiUrl || !options.apiKey) {
-      throw new Error('SfuRoom needs apiUrl and apiKey.');
+    if (!options.apiUrl || !options.apiKey || !options.roomId) {
+      throw new Error('SfuRoom needs apiUrl, apiKey and roomId.');
     }
+    this.roomId = options.roomId;
+    this.viewerId = options.viewerId?.trim() || generateRequestId();
     this.apiUrl = options.apiUrl;
     this.apiKey = options.apiKey;
     this.ipc = options.ipc ?? false;
@@ -114,6 +129,60 @@ export class SfuRoom extends Room<RoomDevice, RoomViewerInfo> {
   /** The name the device gave this track of its `stream`, e.g. `video_track`. */
   trackName(track: MediaStreamTrack): string | undefined {
     return this.media.name(track);
+  }
+
+  /** Sends text to one device. False if it cannot reach it now. */
+  sendTextTo(deviceId: string, text: string, mode: IpcMode = 'reliable'): boolean {
+    return this.sendDataTo(deviceId, new TextEncoder().encode(text), mode);
+  }
+
+  /** Sends bytes to one device, or to an IPC endpoint on it with `options`. False if it cannot reach it now. */
+  sendDataTo(deviceId: string, data: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions): boolean {
+    return this.deliver(data, mode, options, [deviceId]);
+  }
+
+  /** Whether a message sent to this device right now would reach it. */
+  canSendTo(deviceId: string, mode: IpcMode = 'reliable'): boolean {
+    return this.deliverable(mode, [deviceId]);
+  }
+
+  /** A still image from one device, as a data URL. `quality` is `0` to `100`. */
+  snapshot(deviceId: string, quality: number = 30): Promise<string> {
+    return this.requests(deviceId).snapshot(quality);
+  }
+
+  /** One device's recordings, as `MqttCamera.listRecordings()` lists them. */
+  listRecordings(deviceId: string, options?: ListRecordingsOptions): Promise<QueryFileResponse> {
+    return this.requests(deviceId).listRecordings(options);
+  }
+
+  /** Downloads a recording from one device. `onProgress` reports each part. */
+  downloadFile(deviceId: string, path: string, options?: DownloadOptions): Promise<Uint8Array> {
+    return this.requests(deviceId).downloadFile(path, options);
+  }
+
+  startRecording(deviceId: string): Promise<RecordingResponse> {
+    return this.requests(deviceId).startRecording();
+  }
+
+  stopRecording(deviceId: string): Promise<RecordingResponse> {
+    return this.requests(deviceId).stopRecording();
+  }
+
+  /** Sets a camera control on one device. The device does not answer. False if it went nowhere. */
+  setCameraControl(deviceId: string, key: CameraControlId, value: CameraControlValue): boolean {
+    return this.requests(deviceId).setCameraControl(key, value);
+  }
+
+  /** Sends a gamepad where `sendText()` goes, or only to `deviceIds`. Calling again returns the same sampler. */
+  override gamepad(options: RoomGamepadOptions = {}): GamepadSampler {
+    const { deviceIds, ...rest } = options;
+    const sampler = super.gamepad(rest);
+    // Before its first reading.
+    if ('deviceIds' in options) {
+      sampler.sendTo(deviceIds ? [...deviceIds] : undefined);
+    }
+    return sampler;
   }
 
   /** Mutes or unmutes this viewer's microphone, and tells the room. */

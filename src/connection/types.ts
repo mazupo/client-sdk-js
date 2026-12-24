@@ -31,16 +31,6 @@ export interface ConnectionOptions {
   jitterBufferTarget?: number | null;
 }
 
-/** What every room takes. */
-export interface RoomOptions extends ConnectionOptions {
-  /** The room to join. */
-  roomId: string;
-  /** Who this viewer is in the room. A random UUID when omitted. */
-  viewerId?: string;
-  /** Talk with the other viewers: publish the microphone, muted until `toggleMic()`. `true` by default; `false` only listens. */
-  microphone?: boolean;
-}
-
 /** What a gamepad sampler takes, except the connection. */
 export type GamepadOptions = Omit<GamepadSamplerOptions, 'connection'>;
 

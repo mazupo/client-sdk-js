@@ -43,7 +43,6 @@
       <div class="tabs">
         <button type="button" data-tab="cloud" aria-pressed="true">Mazupo Cloud</button>
         <button type="button" data-tab="mqtt" aria-pressed="false">MQTT</button>
-        <button type="button" data-tab="livekit" aria-pressed="false">LiveKit</button>
       </div>
       <fieldset data-for="cloud">
         <label>Viewer key <input id="apiKey" placeholder="From Mazupo Cloud's Connect page"></label>
@@ -57,11 +56,6 @@
         <label>Username <input id="username"></label>
         <label>Password <input id="password" type="password"></label>
       </fieldset>
-      <fieldset data-for="livekit" hidden>
-        <label>URL <input id="livekitUrl" value="wss://api.mazupo.com"></label>
-        <label>Key <input id="livekitKey" value="APIWnQTs4tmUZvA"></label>
-        <label>Room <input id="livekitRoom" value="my-first-room"></label>
-      </fieldset>
       <div class="actions">
         <button type="submit">Connect</button>
         <button type="button" id="disconnect">Disconnect</button>
@@ -73,7 +67,7 @@
   </main>
 
   <script type="module">
-    import { CloudflareRoom, LiveKitRoom, MqttCamera } from 'https://cdn.jsdelivr.net/npm/@mazupo/client@4/dist/index.esm.js';
+    import { MqttCamera, SfuRoom } from 'https://cdn.jsdelivr.net/npm/@mazupo/client@5/dist/index.esm.js';
 
     const value = (id) => document.getElementById(id).value.trim();
     const tiles = document.getElementById('tiles');
@@ -84,7 +78,7 @@
     // Each tab makes its connection and calls showVideos with every camera it has.
     const connect = {
       cloud() {
-        const room = new CloudflareRoom({ apiUrl: 'https://api.mazupo.com/sfu', apiKey: value('apiKey'), roomId: value('roomId') });
+        const room = new SfuRoom({ apiUrl: 'https://api.mazupo.com/sfu', apiKey: value('apiKey'), roomId: value('roomId') });
         room.onDevices = (devices) => {
           // A tile for each video track, so a device with two cameras shows both.
           showVideos(devices.flatMap((device) => (device.stream?.getVideoTracks() ?? []).map((track) => ({
@@ -111,17 +105,6 @@
           showVideos([...streams].map(([id, stream]) => ({ id, label: value('deviceId'), stream: () => stream })));
         };
         return camera;
-      },
-      livekit() {
-        const room = new LiveKitRoom({ url: value('livekitUrl'), apiKey: value('livekitKey'), roomId: value('livekitRoom') });
-        room.onDevices = (devices) => {
-          showVideos(devices.filter((device) => device.stream).map((device) => ({
-            id: `${device.deviceId}-${device.stream.id}`,
-            label: device.deviceId,
-            stream: () => device.stream,
-          })));
-        };
-        return room;
       },
     };
 

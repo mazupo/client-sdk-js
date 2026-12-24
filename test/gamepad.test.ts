@@ -5,12 +5,12 @@
 // the display or on the tab being in front.
 
 import { Connection } from '../src/connection/connection';
-import { AnyDevice, AnyViewer, Room } from '../src/connection/room';
 import { IpcMode, IpcOptions, RtcPeer } from '../src/peer/rtc-peer';
 import { GamepadSampler } from '../src/gamepad/sampler';
 import { Button, isPressed, sameSnapshot, toSnapshot } from '../src/gamepad/snapshot';
 import { InputReport } from '../src/proto/input';
 import { GamepadSnapshot } from '../src/gamepad/types';
+import { SfuRoom } from '../src/sfu/sfu-room';
 
 let failures = 0;
 
@@ -349,33 +349,15 @@ async function testConnectionGamepad() {
 }
 
 /** A room that reaches only the devices in `reachable`, and records who each send went to. */
-class FakeRoom extends Room<AnyDevice, AnyViewer> {
+class FakeRoom extends SfuRoom {
   readonly sent: Array<Sent & { to: string[] }> = [];
   reachable = new Set<string>();
 
   constructor() {
-    super({ roomId: 'lab-a' }, { timeout: 0, isMicOn: false });
+    super({ apiUrl: 'https://cloud.test/sfu', apiKey: 'viewer-key', roomId: 'lab-a' });
   }
 
-  get devices(): AnyDevice[] {
-    return [];
-  }
-
-  get viewers(): AnyViewer[] {
-    return [];
-  }
-
-  protected open() {
-    this.setStatus('connected');
-  }
-
-  protected close() {}
-
-  protected peers(): RtcPeer[] {
-    return [];
-  }
-
-  protected deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]) {
+  protected override deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]) {
     const to = (deviceIds ?? [...this.reachable]).filter((id) => this.reachable.has(id));
     if (to.length === 0) {
       return false;
@@ -384,7 +366,7 @@ class FakeRoom extends Room<AnyDevice, AnyViewer> {
     return true;
   }
 
-  protected deliverable(_mode: IpcMode, deviceIds?: string[]) {
+  protected override deliverable(_mode: IpcMode, deviceIds?: string[]) {
     return (deviceIds ?? [...this.reachable]).some((id) => this.reachable.has(id));
   }
 }

@@ -1,49 +1,19 @@
-// MqttCamera and LiveKitRoom against fake signaling and fake WebRTC: the status, IPC routing,
-// streams and room lists that Connection and Room promise.
+// MqttCamera against a fake broker and fake WebRTC: the status, IPC, requests and streams that
+// Connection promises.
 //
 // Run with: npm test. build.js swaps the `mqtt` package for test/fakes/mqtt.ts.
 
-import { DataPacket, UserPacket } from "@livekit/protocol";
 import { ConnectionError, ConnectionStatus } from "../src/connection/types";
-import { LiveKitRoom } from "../src/livekit/livekit-room";
-import { LiveKitDevice, LiveKitViewer } from "../src/livekit/types";
 import { MqttCamera } from "../src/mqtt/mqtt-camera";
 import { Packet } from "../src/proto/packet";
 import { check, run } from "./fakes/check";
-import { mic } from "./fakes/microphone";
 import { FakeMqttClient } from "./fakes/mqtt";
-import { FakeWebSocket } from "./fakes/web-socket";
 import { FakePeer } from "./fakes/webrtc";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // MqttCamera caps the bitrate of the video section.
 FakePeer.offerSdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\n";
-
-// --- the LiveKit relay -----------------------------------------------------------------------
-
-type Frame = { action: string; message: string };
-
-class RelaySocket extends FakeWebSocket<Frame, Frame> {
-  static all: RelaySocket[] = [];
-  constructor(url: string) {
-    super(url);
-    RelaySocket.all.push(this);
-  }
-  protected decode(data: string): Frame {
-    return JSON.parse(data);
-  }
-  protected encode(frame: Frame) {
-    return JSON.stringify(frame);
-  }
-  say(action: string, message: unknown) {
-    this.receive({ action, message: typeof message === "string" ? message : JSON.stringify(message) });
-  }
-  actions(action: string) {
-    return this.sent.filter((frame) => frame.action === action);
-  }
-}
-(globalThis as any).WebSocket = RelaySocket;
 
 function ipc(text: string): Uint8Array {
   return Packet.encode(Packet.create({ raw: new TextEncoder().encode(text) })).finish();
@@ -52,8 +22,6 @@ function ipc(text: string): Uint8Array {
 function text(bytes: Uint8Array | undefined): string {
   return new TextDecoder().decode(bytes);
 }
-
-// --- MqttCamera ------------------------------------------------------------------------------
 
 async function mqttCamera() {
   console.log("[1] connect: the offer goes to the device's topic, capped at maxBitrate");
@@ -158,181 +126,4 @@ async function mqttCamera() {
   check(failErrors[0]?.code === "reconnect_failed" && failing.status === "closed", "reconnect_failed, then closed");
 }
 
-// --- LiveKitRoom -----------------------------------------------------------------------------
-
-async function liveKitRoom() {
-  console.log("[9] connect: the relay URL, then a publisher offer after join");
-  const room = new LiveKitRoom({ url: "wss://relay.test", apiKey: "lk-key", roomId: "lab-a", viewerId: "alice", timeout: 0, microphone: false });
-  let devices: LiveKitDevice[] = [];
-  let viewers: LiveKitViewer[] = [];
-  const messages: { data: string; deviceId: string }[] = [];
-  const streams: string[] = [];
-  room.onDevices = (list) => (devices = list);
-  room.onViewers = (list) => (viewers = list);
-  room.onMessage = (data, deviceId) => messages.push({ data: text(data), deviceId });
-  room.onStream = (_stream, id) => streams.push(id);
-  room.connect();
-  const ws = RelaySocket.all.at(-1)!;
-  const url = new URL(ws.url);
-  check(url.origin + url.pathname === "wss://relay.test/rtc", "dials {url}/rtc");
-  check(url.searchParams.get("apiKey") === "lk-key" && url.searchParams.get("roomId") === "lab-a" && url.searchParams.get("userId") === "alice", "with apiKey, roomId and the viewer id");
-  ws.open();
-  const before = FakePeer.all.length;
-  ws.say("join", { urls: ["stun:relay.test"] });
-  await wait(5);
-  const publisher = FakePeer.all[before];
-  const subscriber = FakePeer.all[before + 1];
-  check(Boolean(publisher && subscriber), "a publisher and a subscriber");
-  check(ws.actions("offer").length === 1, "the publisher's offer is sent");
-
-  console.log("[10] connected once the subscriber is");
-  ws.say("offer", "v=0 sfu-offer");
-  await wait(5);
-  check(ws.actions("answer").length === 1, "the subscriber answers the SFU");
-  subscriber.setState("connected");
-  check(room.status === "connected", "connected");
-
-  console.log("[11] a participant whose video arrives is a device; the others are viewers");
-  ws.say("participant", [
-    { sid: "PA_cam", id: "cam-1", state: "ACTIVE" },
-    { sid: "PA_bob", id: "bob", state: "ACTIVE" },
-  ]);
-  await wait(1);
-  check(devices.length === 0 && viewers.map((v) => v.viewerId).join() === "alice,cam-1,bob", "before any video, all are viewers, this one first");
-  subscriber.receiveTrack("1", "video", "PA_cam|TR_video");
-  await wait(1);
-  check(devices.map((d) => d.deviceId).join() === "cam-1" && devices[0].stream !== undefined, "cam-1 is a device with its stream");
-  check(viewers.map((v) => `${v.viewerId}${v.me ? "*" : ""}`).join() === "alice*,bob", "the viewers are this one and bob");
-  check(streams.at(-1) === "cam-1", "onStream(stream, the device's identity)");
-  subscriber.receiveTrack("2", "audio", "PA_bob|TR_mic");
-  await wait(1);
-  check(devices.length === 1, "audio alone does not make a device");
-
-  console.log("[12] messages and requests wait for the subscriber's _reliable; sendText goes to the room, sendTextTo to one device");
-  const reliable = publisher.channel("_reliable");
-  check(!room.canSend(), "nothing before the publisher's channel opens");
-  reliable.open();
-  publisher.setState("connected");
-  check(!room.canSend() && !room.canSendTo("cam-1"), "nor before the subscriber's _reliable opens: LiveKit drops what the device sends back before it");
-  check((room as any).requestsPaused === true, "requests wait for it too");
-  const sentBeforeAsk = reliable.sent.length;
-  const asked = room.snapshot("cam-1");
-  check(reliable.sent.length === sentBeforeAsk, "so a request made now waits to go out");
-  const incoming = subscriber.receiveChannel("_reliable");
-  check((room as any).requestsPaused === false && reliable.sent.length === sentBeforeAsk + 1, "and goes out once it opens");
-  const sent = DataPacket.fromBinary(reliable.sent.at(-1)!);
-  check(room.canSend() && room.sendText("everyone") === true, "sendText");
-  let packet = DataPacket.fromBinary(reliable.sent.at(-1)!);
-  check(packet.destinationIdentities.length === 0 && packet.value.case === "user", "to everyone");
-  check(text(Packet.decode((packet.value.value as UserPacket).payload).raw) === "everyone", "with the text in Packet { raw }");
-  check(room.canSendTo("cam-1") && room.sendTextTo("cam-1", "just you") === true, "sendTextTo");
-  packet = DataPacket.fromBinary(reliable.sent.at(-1)!);
-  check(packet.destinationIdentities.join() === "cam-1", "addressed to cam-1");
-  check(!room.canSendTo("nobody") && room.sendTextTo("nobody", "x") === false, "not to someone who is not a device here");
-  const sentBefore = reliable.sent.length;
-  const big = new Uint8Array(30 * 1024).fill(7);
-  const small = new TextEncoder().encode("after it");
-  check(room.sendDataTo("cam-1", big) === true, "a 30 KiB message");
-  check(room.sendDataTo("cam-1", small) === true, "and a short one right after");
-  // The app reuses its buffers at once.
-  big.fill(0);
-  small.fill(0);
-  await wait(20);
-  const parts = reliable.sent.slice(sentBefore).map((bytes) => DataPacket.fromBinary(bytes));
-  const packets = parts.map((part) => Packet.decode((part.value.value as UserPacket).payload));
-  const bodies = packets.map((packet) => packet.stream);
-  check(bodies.length === 6 && Boolean(bodies[0]?.header) && Boolean(bodies[4]?.trailer), "goes as a header, 3 chunks and a trailer");
-  check(bodies.slice(1, 4).every((body) => (body?.chunk?.data.length ?? 0) <= 14 * 1024), "in chunks of 14 KiB");
-  check(bodies.slice(1, 4).every((body) => body?.chunk?.data.every((byte) => byte === 7)), "what the app changes after sending does not change what goes");
-  check(text(packets[5]?.raw) === "after it", "the short one waits for it, so they arrive in order");
-  check(reliable.sent.slice(sentBefore).every((bytes) => bytes.length < 15 * 1024), "each fits a LiveKit data packet");
-  check(parts.every((part) => part.destinationIdentities.join() === "cam-1"), "each to cam-1");
-
-  console.log("[13] a message from a device carries its identity");
-  const fromCam = new DataPacket({
-    participantIdentity: "cam-1",
-    value: { case: "user", value: new UserPacket({ payload: ipc("hello alice") }) },
-  });
-  incoming.receive(fromCam.toBinary());
-  await wait(5);
-  check(messages.at(-1)?.data === "hello alice" && messages.at(-1)?.deviceId === "cam-1", "onMessage(data, cam-1)");
-  const request = Packet.decode((sent.value.value as UserPacket).payload);
-  check(sent.destinationIdentities.join() === "cam-1" && Boolean(request.requestId && request.request?.takeSnapshot), "snapshot(cam-1) goes to cam-1 alone");
-  const answer = (identity: string, body: Partial<Packet>) => incoming.receive(new DataPacket({
-    participantIdentity: identity,
-    value: { case: "user", value: new UserPacket({ payload: Packet.encode(Packet.create(body)).finish() }) },
-  }).toBinary());
-  for (const [identity, data] of [["bob", [9, 9, 9]], ["cam-1", [1, 2, 3]]] as const) {
-    answer(identity, { requestId: request.requestId, stream: { streamId: `s-${identity}`, header: { totalLength: 3, mimeType: "image/jpeg" } } });
-    answer(identity, { stream: { streamId: `s-${identity}`, chunk: { offset: 0, data: new Uint8Array(data) } } });
-    answer(identity, { stream: { streamId: `s-${identity}`, trailer: { reason: "" } } });
-  }
-  check((await asked) === "data:image/jpeg;base64,AQID", "cam-1's answer resolves it; the same request_id from bob does not");
-  check((room as any).requestsPaused === false, "requests time while both PeerConnections are up");
-  publisher.setState("disconnected");
-  check((room as any).requestsPaused === true, "and wait while the publisher is down");
-  check((room as any).requests("cam-2").paused === true, "also ones made while it is down");
-  publisher.setState("connected");
-  check((room as any).requests("cam-2").paused === false, "and time again once it is back");
-
-  console.log("[14] a participant that left is gone from the lists");
-  ws.say("participant", [{ sid: "PA_cam", id: "cam-1", state: "DISCONNECTED" }]);
-  await wait(1);
-  check(devices.length === 0 && !viewers.some((v) => v.viewerId === "cam-1"), "cam-1 is gone");
-
-  console.log("[15] LiveKit ending the session closes the room");
-  const errors: ConnectionError[] = [];
-  room.onError = (error) => errors.push(error);
-  ws.say("leave", "");
-  check(errors[0]?.code === "left" && room.status === "closed", "onError left, then closed");
-  check(publisher.connectionState === "closed" && subscriber.connectionState === "closed", "both PeerConnections closed");
-
-  console.log("[16] the microphone: announced before the publisher's offer, muted; others' voices on their entries");
-  const talker = new LiveKitRoom({ url: "wss://relay.test", apiKey: "lk-key", roomId: "lab-b", viewerId: "carol", timeout: 0 });
-  let talkers: LiveKitViewer[] = [];
-  talker.onViewers = (list) => (talkers = list);
-  talker.connect();
-  const ws2 = RelaySocket.all.at(-1)!;
-  ws2.open();
-  const first = FakePeer.all.length;
-  ws2.say("join", { urls: ["stun:relay.test"] });
-  await wait(10);
-  const actions = ws2.sent.map((frame) => frame.action);
-  check(actions.indexOf("addAudioTrack") >= 0 && actions.indexOf("addAudioTrack") < actions.indexOf("offer"), "addAudioTrack goes before the offer");
-  check(ws2.actions("addAudioTrack")[0]?.message === "microphone", "named microphone");
-  const voice = FakePeer.all[first].localTracks[0];
-  check(voice?.kind === "audio" && voice.enabled === false, "the publisher sends the microphone, muted");
-  talker.toggleMic(true);
-  check(voice.enabled === true && talker.isMicOn, "toggleMic(true) unmutes it");
-  ws2.say("participant", [{ sid: "PA_dave", id: "dave", state: "ACTIVE" }]);
-  FakePeer.all[first + 1].receiveTrack("1", "audio", "PA_dave|TR_mic");
-  await wait(1);
-  check(talkers.find((v) => v.viewerId === "dave")?.stream?.getAudioTracks().length === 1, "dave's voice is on his viewer entry");
-  talker.disconnect();
-
-  console.log("[17] leaving while the browser asks for the microphone stops it, and sends nothing more");
-  mic.hold = true;
-  const leaver = new LiveKitRoom({ url: "wss://relay.test", apiKey: "lk-key", roomId: "lab-c", viewerId: "erin", timeout: 0 });
-  const leaverErrors: string[] = [];
-  leaver.onError = (error) => leaverErrors.push(error.code);
-  leaver.connect();
-  const ws3 = RelaySocket.all.at(-1)!;
-  ws3.open();
-  const publisherIndex = FakePeer.all.length;
-  ws3.say("join", { urls: ["stun:relay.test"] });
-  await wait(5);
-  leaver.disconnect();
-  mic.held.splice(0).forEach((grant) => grant());
-  await wait(10);
-  check(mic.tracks.at(-1)!.stopped, "the microphone that came late is stopped");
-  check(FakePeer.all[publisherIndex].localTracks.length === 0, "not added to the closed PeerConnection");
-  check(ws3.actions("addAudioTrack").length === 0 && ws3.actions("offer").length === 0, "no addAudioTrack, no offer");
-  check(leaverErrors.length === 0, "no error after leaving");
-}
-
-async function main() {
-  await mqttCamera();
-  await liveKitRoom();
-}
-
-run(main);
+run(mqttCamera);
