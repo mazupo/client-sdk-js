@@ -3,6 +3,7 @@
 Short, complete examples for each task. New here? See the [Quick Start](../quick-start.md).
 
 - [Cloudflare Realtime](cloudflare.md): control a device, talk with viewers, and show each camera.
+- [Cloud API](cloud-api.md): manage devices and rooms from your own program.
 - [MQTT](mqtt.md): one device, peer to peer, on the web or in React Native.
 - [LiveKit](livekit.md): watch a room through a LiveKit SFU.
 - [Latency](latency.md): trade buffering for a lower delay.
