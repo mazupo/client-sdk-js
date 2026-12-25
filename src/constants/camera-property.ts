@@ -195,22 +195,5 @@ export const CameraValueLabels = {
 };
 
 
-export type CameraControlValue =
-	AeStateEnum |
-	AeMeteringModeEnum |
-	AeConstraintModeEnum |
-	AeExposureModeEnum |
-	ExposureTimeModeEnum |
-	AnalogueGainModeEnum |
-	AeFlickerModeEnum |
-	AwbModeEnum |
-	AfModeEnum |
-	AfRangeEnum |
-	AfSpeedEnum |
-	AfMeteringEnum |
-	AfTriggerEnum |
-	AfPauseEnum |
-	AfStateEnum |
-	AfPauseStateEnum |
-	HdrModeEnum |
-	HdrChannelEnum;
+/** One of the enum values in `CameraValueLabels`, or a number such as a brightness of `0.1`. On and off are `1` and `0`. */
+export type CameraControlValue = number;

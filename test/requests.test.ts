@@ -85,6 +85,14 @@ async function main() {
     check(Boolean(value?.startsWith("data:image/jpeg;base64,AQEB")), "resolves with the image");
   }
 
+  console.log("[1b] a camera control keeps its fraction and its sign");
+  {
+    const device = new FakeDevice();
+    check(device.requests.setCameraControl(14, -0.25), "setCameraControl goes out");
+    const { request } = device.last();
+    check(request.controlCamera?.id === 14 && request.controlCamera.value === -0.25, "as it was given");
+  }
+
   console.log("[2] IPC has no request_id; an answer to someone else is dropped");
   {
     const device = new FakeDevice();

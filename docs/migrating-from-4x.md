@@ -39,7 +39,7 @@ To keep your LiveKit server for now, stay on 4.x: `npm install @mazupo/client@4`
 | `camera.downloadVideoFile(path)`, then `onVideoDownloaded` | `await camera.downloadFile(path)` |
 | `camera.startRecording()`, then `onRecording` | `await camera.startRecording()` |
 | `camera.stopRecording()`, then `onRecording` | `await camera.stopRecording()` |
-| `camera.setCameraControl(key, value)` | The same. It returns `false` if it went nowhere. |
+| `camera.setCameraControl(key, value)` | The same. A value can have a fraction now, such as `0.1`. It returns `false` if it went nowhere. |
 
 ```javascript
 // 4.x

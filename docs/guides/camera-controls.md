@@ -25,3 +25,13 @@ camera.onStatus = (status) => {
 
 camera.connect();
 ```
+
+## Values
+
+| Kind | What to send | Examples |
+| --- | --- | --- |
+| A number | The number. It can have a fraction. | `BRIGHTNESS`: `-1` to `1`. `CONTRAST`: `1` is normal. |
+| On or off | `1` or `0` | `AE_ENABLE`, `AWB_ENABLE` |
+| A mode | One of its values. `CameraValueLabels` lists them. | `AWB_MODE`, `AF_MODE` |
+
+The range depends on the camera. The device ignores a control that its camera does not have, and a value out of range. It writes the reason in its log.
