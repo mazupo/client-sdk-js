@@ -2,7 +2,7 @@
 
 Watch your Mazupo Cloud room in your own web page.
 
-You need a device in a room on [Mazupo Cloud](https://cloud.mazupo.com). See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime).
+You need a device in a room on [Mazupo Cloud](https://cloud.mazupo.com). See [SFU: Mazupo Cloud](https://mazupo.com/docs/pi-webrtc/signaling/sfu#mazupo-cloud).
 
 ## 1. Get a viewer key
 

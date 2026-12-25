@@ -6,7 +6,7 @@ New here? Start with the [Quick Start](../quick-start.md).
 
 ## Get a viewer key
 
-1. Add your device to Mazupo Cloud. See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime).
+1. Add your device to Mazupo Cloud. See [SFU: Mazupo Cloud](https://mazupo.com/docs/pi-webrtc/signaling/sfu#mazupo-cloud).
 2. On **Connect**, select **Create viewer key**, and pick its rooms.
 
 A viewer key can watch and control its rooms, so do not put it in a public page. To show a room to other people, use a share link.

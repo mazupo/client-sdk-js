@@ -4,6 +4,11 @@
 
 Update the device and the SDK together. Requests from a 5.0 SDK need pi-webrtc 5, and a 4.x SDK gets no answers from a pi-webrtc 5 device. IPC messages still work across versions.
 
+## On the device
+
+- The SFU options have new names, such as `use-sfu` for `use-cloudflare`. See [Upgrade from pi-webrtc 4](https://mazupo.com/docs/pi-webrtc/signaling/sfu#upgrade-from-pi-webrtc-4).
+- One gamepad drives at a time. A program that reads the gamepad socket now gets one `gamepad`, with its `sender`, or `null`. Before, it got `gamepads`, with an entry for each sender. See [Snapshots](https://mazupo.com/docs/pi-webrtc/integrations/gamepad#snapshots).
+
 ## CloudflareRoom is now SfuRoom
 
 `SfuRoom` takes the same options, and works the same.
@@ -19,7 +24,7 @@ Update the device and the SDK together. Requests from a 5.0 SDK need pi-webrtc 5
 
 ## LiveKitRoom is gone
 
-An app no longer connects to a LiveKit server with its key. Move to `SfuRoom` and a [Mazupo Cloud room](guides/rooms.md): the server signs each viewer's token.
+An app no longer connects to a LiveKit server with its key, and neither does pi-webrtc 5. Move to `SfuRoom` and a [Mazupo Cloud room](guides/rooms.md): the server signs each viewer's token.
 
 | 4.x | 5.0 |
 | --- | --- |
@@ -28,7 +33,7 @@ An app no longer connects to a LiveKit server with its key. Move to `SfuRoom` an
 | `onError` with the code `left` | Gone. `SfuRoom` connects again by itself. |
 | `onRoomInfo`, `onQuality`, `onSpeaking` | Gone. |
 
-To keep your LiveKit server for now, stay on 4.x: `npm install @mazupo/client@4`.
+To keep your LiveKit server for now, stay on pi-webrtc 4 and SDK 4.x: `npm install @mazupo/client@4`.
 
 ## Requests return Promises
 

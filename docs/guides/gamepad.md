@@ -6,6 +6,8 @@ The device must run pi-webrtc with `--enable-gamepad`. Without it, the readings 
 
 Every connection has `gamepad()`: `SfuRoom` and `MqttCamera`.
 
+One gamepad drives a device at a time. In a room, it is the gamepad of the viewer in control. Over MQTT, it is the first one to send.
+
 ## Plain JavaScript
 
 `gamepad()` sends each reading on the lossy channel. Call it before or after `connect()`. It stops on `disconnect()`.

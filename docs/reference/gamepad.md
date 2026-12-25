@@ -19,7 +19,7 @@ pi-webrtc --enable-gamepad ...
 
 `--enable-gamepad` also turns on `--enable-ipc`. Without it, the readings are sent but dropped.
 
-pi-webrtc writes the latest state of every gamepad to a Unix socket, as one JSON line per update. See [Gamepad in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/integrations/gamepad) for the format.
+pi-webrtc writes the latest state of the gamepad that drives to a Unix socket, as one JSON line per update. See [Gamepad in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/integrations/gamepad) for the format.
 
 ## connection.gamepad
 

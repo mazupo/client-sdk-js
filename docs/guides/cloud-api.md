@@ -104,10 +104,10 @@ Put the key in the device's `config.yml`:
 
 ```yaml
 uid: cam-2
-use-cloudflare: true
-api-url: https://api.mazupo.com/sfu
-api-key: mzd_...
-cloudflare-room: [yard]
+use-sfu: true
+sfu-url: https://api.mazupo.com/sfu
+sfu-key: mzd_...
+sfu-room: [yard]
 enable-ipc: true
 ```
 
