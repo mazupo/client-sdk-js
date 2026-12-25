@@ -6,7 +6,7 @@ Update the device and the SDK together. Requests from a 5.0 SDK need pi-webrtc 5
 
 ## On the device
 
-- The SFU options have new names, such as `use-sfu` for `use-cloudflare`. See [Upgrade from pi-webrtc 4](https://mazupo.com/docs/pi-webrtc/signaling/sfu#upgrade-from-pi-webrtc-4).
+- The SFU options have new names: `use-cloudflare`, `api-url`, `api-key` and `cloudflare-room` are now `use-sfu`, `sfu-url`, `sfu-key` and `sfu-room`. In a config file, the old names do nothing.
 - One gamepad drives at a time. A program that reads the gamepad socket now gets one `gamepad`, with its `sender`, or `null`. Before, it got `gamepads`, with an entry for each sender. See [Snapshots](https://mazupo.com/docs/pi-webrtc/integrations/gamepad#snapshots).
 
 ## CloudflareRoom is now SfuRoom
