@@ -110,7 +110,7 @@ These are gone: the `apiUrl` and `apiKey` options of `PiCamera`, `refresh()`, `o
 
 ### The device has to move too
 
-The device needs a pi-webrtc version that uses the worker, with `--cloudflare-room`. See [SFU: Cloudflare Realtime](https://mazupo.com/docs/pi-webrtc/signaling/sfu#cloudflare-realtime).
+The device needs a pi-webrtc version that uses the worker. Its room option is `--cloudflare-room` in pi-webrtc 4, and `--sfu-room` in pi-webrtc 5. See [SFU: Mazupo Cloud](https://mazupo.com/docs/pi-webrtc/signaling/sfu#mazupo-cloud).
 
 The worker has its own keys. The viewer key of the old device API does not work with it.
 
