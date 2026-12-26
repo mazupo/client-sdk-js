@@ -20,12 +20,12 @@ export class MqttPeer extends RtcPeer {
 
     if (!this.options.datachannelOnly) {
       console.debug("Create MqttPeer with video/audio transceiver.");
+      this.peer.addTransceiver("video", { direction: "recvonly" });
+      const audio = this.peer.addTransceiver("audio", { direction: "sendrecv" });
       // Without a microphone the call still goes ahead, only without audio from this side.
-      this.createlocalAudioStream().catch((err) => {
+      this.createlocalAudioStream(audio.sender).catch((err) => {
         console.warn("No microphone, so the device gets no audio from this viewer:", err);
       });
-      this.peer.addTransceiver("video", { direction: "recvonly" });
-      this.peer.addTransceiver("audio", { direction: "sendrecv" });
     }
 
     // Negotiated out-of-band, so both sides open them locally on matching ids.

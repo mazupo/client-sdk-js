@@ -379,7 +379,8 @@ export class RtcPeer {
     return answer;
   }
 
-  createlocalAudioStream = async () => {
+  /** Asks for the microphone and sends it with `sender`, which needs no new offer. */
+  createlocalAudioStream = async (sender: RTCRtpSender) => {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
@@ -395,10 +396,9 @@ export class RtcPeer {
     }
     this.localStream = stream;
 
-    this.localStream.getAudioTracks().forEach(track => {
-      this.peer.addTrack(track, this.localStream!);
-      track.enabled = this.options.isMicOn ?? false;
-    });
+    const [track] = stream.getAudioTracks();
+    track.enabled = this.options.isMicOn ?? false;
+    await sender.replaceTrack(track);
   }
 
   setRemoteDescription = async (description: RTCSessionDescriptionInit) => {

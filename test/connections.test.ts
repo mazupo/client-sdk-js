@@ -7,6 +7,7 @@ import { ConnectionError, ConnectionStatus } from "../src/connection/types";
 import { MqttCamera } from "../src/mqtt/mqtt-camera";
 import { Packet } from "../src/proto/packet";
 import { check, run } from "./fakes/check";
+import { mic } from "./fakes/microphone";
 import { FakeMqttClient } from "./fakes/mqtt";
 import { FakePeer } from "./fakes/webrtc";
 
@@ -124,6 +125,22 @@ async function mqttCamera() {
   FakePeer.all.at(-1)!.setState("connected");
   (failing as any).peer.onReconnectFailed();
   check(failErrors[0]?.code === "reconnect_failed" && failing.status === "closed", "reconnect_failed, then closed");
+
+  console.log("[9] a microphone that comes after the call is up needs no new offer");
+  mic.hold = true;
+  const call = new MqttCamera({ deviceId: "cam-4", host: "mqtt.test", isMicOn: false, timeout: 0 });
+  call.connect();
+  await wait(10);
+  const callPeer = FakePeer.all.at(-1)!;
+  callPeer.setState("connected");
+  const lines = callPeer.transceivers.length;
+  mic.held.forEach((give) => give());
+  await wait(1);
+  check(callPeer.transceivers[1].sender.track === mic.tracks[0], "it goes on the audio line of the first offer");
+  check(callPeer.transceivers.length === lines && callPeer.localTracks.length === 0, "no other line is added");
+  check(mic.tracks[0].enabled === false, "it stays off until turned on");
+  call.disconnect();
+  check(mic.tracks[0].stopped, "disconnect() stops it");
 }
 
 run(mqttCamera);

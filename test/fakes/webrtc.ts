@@ -153,7 +153,12 @@ export class FakePeer extends Emitter {
     const transceiver = {
       mid: "",
       direction: init.direction,
-      sender: { track },
+      sender: {
+        track: typeof track === "string" ? null : track,
+        async replaceTrack(next: FakeTrack | null) {
+          this.track = next;
+        },
+      },
       receiver: { track: null },
       stopped: false,
       stop() {
