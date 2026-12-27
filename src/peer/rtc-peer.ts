@@ -1,5 +1,5 @@
 import { Packet, Request } from "../proto/packet";
-import { clampJitterBufferTarget, CodecType, sendOn, yieldToEventLoop } from "../utils/rtc-tools";
+import { CodecType, sendOn, yieldToEventLoop } from "../utils/rtc-tools";
 
 export type ChannelLabel = '_lossy' | '_reliable';
 
@@ -109,8 +109,10 @@ export function ipcBody(binary: Uint8Array, options?: IpcOptions) {
 
 /** What a peer reads from its connection's options. */
 export interface PeerOptions {
+  /** MQTT only: whether the microphone starts unmuted. */
   isMicOn?: boolean;
   isSpeakerOn?: boolean;
+  /** Already clamped. `undefined` leaves the browser alone; `null` clears a preference already expressed. */
   jitterBufferTarget?: number | null;
   /** MQTT only: just the data channels, no audio or video. */
   datachannelOnly?: boolean;
@@ -124,47 +126,36 @@ export interface RtcPeerConfig extends RTCConfiguration {
   manual?: boolean;
 }
 
-/** One RTCPeerConnection for every backend: streams, microphone, speaker, jitter buffer and IPC. */
+/** One RTCPeerConnection for every backend: streams, speaker, jitter buffer and IPC. */
 export class RtcPeer {
   onDatachannel?: (role: ChannelRole) => void;
   /** A packet on a channel. `from` names the sender where the backend says who it was. */
   onPacket?: (role: ChannelRole, packet: Packet, from?: string) => void;
-  onStream?: (stream: MediaStream) => void;
-  onSfuStream?: (sid: string, stream: MediaStream) => void;
+  onStream?: (stream: MediaStream, id: string) => void;
   onIceCandidate?: ((ev: RTCPeerConnectionIceEvent) => any);
   onConnectionStateChange?: ((ev: RTCPeerConnectionState) => any);
   onOffer?: ((offer: RTCSessionDescriptionInit) => any);
-  onAnswer?: ((answer: RTCSessionDescriptionInit) => any);
   onReconnectFailed?: (() => any);
 
   readonly options: PeerOptions;
   protected peer: RTCPeerConnection;
   protected channels: Partial<Record<ChannelRole, RTCDataChannel>> = {};
-  private localStream?: MediaStream;
   private remoteStreamMap: Map<string, MediaStream> = new Map();
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
-  private messageQueue: Array<{ role: ChannelRole; buffer: ArrayBuffer }> = [];
-  private messageQueueHead = 0;
-  private isProcessingQueue = false;
+  /** Emptied only once all of it is handled, so it is being drained whenever it holds something. */
+  private readonly messageQueue: Array<{ role: ChannelRole; buffer: ArrayBuffer }> = [];
 
   private readonly MAX_ICE_RESTART_ATTEMPTS = 3;
   private readonly DISCONNECT_RESTART_DELAY_MS = 3000;
   private readonly ICE_RESTART_TIMEOUT_MS = 8000;
   private iceRestartAttempts = 0;
+  private attemptsRenewed = false;
   private reconnectFailed = false;
   private disconnectTimer?: ReturnType<typeof setTimeout>;
   private iceRestartTimer?: ReturnType<typeof setTimeout>;
-  private negotiationReady = false;
-
-  /** `undefined` leaves the browser alone; `null` clears a preference already expressed. */
-  private jitterBufferTarget?: number | null;
 
   constructor(config: RtcPeerConfig) {
     this.options = config.options;
-
-    if (config.options.jitterBufferTarget !== undefined) {
-      this.jitterBufferTarget = clampJitterBufferTarget(config.options.jitterBufferTarget);
-    }
 
     this.peer = new RTCPeerConnection(config);
     this.peer.ontrack = (event) => this.handleTrack(event);
@@ -180,24 +171,18 @@ export class RtcPeer {
         return;
       }
 
+      clearTimeout(this.disconnectTimer);
       if (state === "connected") {
-        this.clearDisconnectTimer();
-        this.clearIceRestartTimer();
+        clearTimeout(this.iceRestartTimer);
+        this.iceRestartTimer = undefined;
         this.iceRestartAttempts = 0;
+        this.attemptsRenewed = false;
         this.reconnectFailed = false;
-        this.negotiationReady = true;
       } else if (state === "failed") {
-        this.clearDisconnectTimer();
-        this.tryRestartIce();
+        this.startIceRestart();
       } else if (state === "disconnected") {
-        this.clearDisconnectTimer();
-        this.disconnectTimer = setTimeout(() => {
-          this.disconnectTimer = undefined;
-          const currentState = this.peer.connectionState;
-          if (currentState === "disconnected" || currentState === "failed") {
-            this.tryRestartIce();
-          }
-        }, this.DISCONNECT_RESTART_DELAY_MS);
+        // Any other state clears it first.
+        this.disconnectTimer = setTimeout(() => this.startIceRestart(), this.DISCONNECT_RESTART_DELAY_MS);
       }
     }
 
@@ -210,10 +195,6 @@ export class RtcPeer {
         return;
       }
       this.adoptChannel(role, channel);
-    }
-
-    if (!config.manual) {
-      this.peer.onnegotiationneeded = () => this.onNegotiationNeeded();
     }
   }
 
@@ -235,20 +216,12 @@ export class RtcPeer {
   }
 
   close() {
-    for (const key of Object.keys(this.channels)) {
-      const channel = this.channels[Number(key) as ChannelRole];
-      if (channel) {
-        channel.onmessage = null;
-        channel.onopen = null;
-        channel.close();
-      }
+    for (const channel of Object.values(this.channels)) {
+      channel.onmessage = null;
+      channel.onopen = null;
+      channel.close();
     }
     this.channels = {};
-
-    this.localStream?.getTracks().forEach(track => {
-      track.stop();
-    });
-    this.localStream = undefined;
 
     this.remoteStreamMap.forEach(stream => {
       stream.getTracks().forEach(track => {
@@ -262,56 +235,27 @@ export class RtcPeer {
     this.peer.onicecandidate = null;
     this.peer.onconnectionstatechange = null;
     this.peer.ondatachannel = null;
-    this.peer.onnegotiationneeded = null;
 
-    this.clearDisconnectTimer();
-    this.clearIceRestartTimer();
-    this.iceRestartAttempts = 0;
-    this.reconnectFailed = false;
-    this.negotiationReady = false;
+    clearTimeout(this.disconnectTimer);
+    clearTimeout(this.iceRestartTimer);
 
     this.onPacket = undefined;
     this.onStream = undefined;
-    this.onSfuStream = undefined;
     this.onIceCandidate = undefined;
     this.onConnectionStateChange = undefined;
     this.onReconnectFailed = undefined;
 
-    this.messageQueue = [];
-    this.messageQueueHead = 0;
-    this.isProcessingQueue = false;
+    this.messageQueue.length = 0;
     console.debug("webrtc peer is closed.");
   }
 
-  /** Offers again when tracks or channels change, once the first offer is out. */
-  private onNegotiationNeeded(): void {
-    try {
-      if (!this.negotiationReady) {
-        console.debug("onnegotiationneeded: skipped before initial offer is sent");
-        return;
-      }
-
-      if (this.peer.signalingState !== "stable") {
-        console.debug("signaling state is not `stable`:", this.peer.signalingState);
-        return;
-      }
-
-      console.debug("onnegotiationneeded: creating offer");
-      this.createOffer();
-    } catch (err) {
-      console.error("Error during negotiationneeded:", err);
-    }
-  }
-
   /** Open an out-of-band channel. Both sides create it locally on the same id. */
-  protected createNegotiatedChannel(role: ChannelRole): RTCDataChannel {
-    const channel = this.peer.createDataChannel(RoleLabelMap[role], {
+  protected createNegotiatedChannel(role: ChannelRole): void {
+    this.adoptChannel(role, this.createDataChannel(role, {
       ...roleInit(role),
       negotiated: true,
       id: RoleIdMap[role]
-    });
-    this.adoptChannel(role, channel);
-    return channel;
+    }));
   }
 
   /** Open a channel in-band, for backends that negotiate through the SDP. */
@@ -370,6 +314,18 @@ export class RtcPeer {
     this.onOffer?.(offer);
   }
 
+  /** Answers the other side's offer, even while ours waits for its answer. */
+  answerOffer = async (offer: RTCSessionDescriptionInit, send: (answer: RTCSessionDescriptionInit) => void) => {
+    const yielding = this.peer.signalingState === "have-local-offer";
+    if (yielding) {
+      console.log("Both sides sent an offer: yielding, so the browser rolls ours back.");
+    }
+    send(await this.createAnswer(offer));
+    if (yielding && this.iceRestartTimer !== undefined) {
+      this.tryRestartIce();
+    }
+  }
+
   createAnswer = async (sd: RTCSessionDescriptionInit) => {
     await this.setRemoteDescription(sd);
     this.prepareNegotiation();
@@ -377,28 +333,6 @@ export class RtcPeer {
     await this.peer.setLocalDescription(answer);
     console.debug("createAnswer: ", answer);
     return answer;
-  }
-
-  /** Asks for the microphone and sends it with `sender`, which needs no new offer. */
-  createlocalAudioStream = async (sender: RTCRtpSender) => {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      },
-      video: false,
-    });
-    if (this.peer.signalingState === 'closed') {
-      // Closed while the browser asked: close() found no stream to stop, so stop it here.
-      stream.getTracks().forEach(track => track.stop());
-      throw new Error('The PeerConnection closed while the browser asked for the microphone.');
-    }
-    this.localStream = stream;
-
-    const [track] = stream.getAudioTracks();
-    track.enabled = this.options.isMicOn ?? false;
-    await sender.replaceTrack(track);
   }
 
   setRemoteDescription = async (description: RTCSessionDescriptionInit) => {
@@ -423,12 +357,13 @@ export class RtcPeer {
    * decision back to the browser.
    */
   setJitterBufferTarget = (target: number | null) => {
-    this.jitterBufferTarget = clampJitterBufferTarget(target);
+    this.options.jitterBufferTarget = target;
     this.peer.getReceivers().forEach((receiver) => this.applyJitterBufferTarget(receiver));
   }
 
   protected applyJitterBufferTarget(receiver: RTCRtpReceiver): void {
-    if (this.jitterBufferTarget === undefined) {
+    const target = this.options.jitterBufferTarget;
+    if (target === undefined) {
       return;
     }
 
@@ -438,18 +373,15 @@ export class RtcPeer {
     }
 
     try {
-      receiver.jitterBufferTarget = this.jitterBufferTarget;
+      receiver.jitterBufferTarget = target;
     } catch (err) {
       console.warn("Failed to apply jitterBufferTarget:", err);
     }
   }
 
-  toggleMic = (enabled: boolean = !this.options.isMicOn) => {
-    this.options.isMicOn = enabled;
-    this.localStream?.getAudioTracks().forEach((track) => {
-      track.enabled = enabled;
-    });
-  };
+  /** The MQTT peer mutes its microphone here. A room mutes its own. */
+  toggleMic(_enabled: boolean): void {
+  }
 
   /** Every audio track received, however the backend groups them into streams. */
   toggleSpeaker = (enabled: boolean = !this.options.isSpeakerOn) => {
@@ -467,11 +399,23 @@ export class RtcPeer {
       return;
     }
     console.debug("Signaling reconnected, retrying ICE restart immediately.");
-    this.clearDisconnectTimer();
+    clearTimeout(this.disconnectTimer);
+    // Once per outage, or signaling that keeps dropping would never let it give up.
+    if (!this.attemptsRenewed) {
+      this.attemptsRenewed = true;
+      this.iceRestartAttempts = 0;
+    }
     this.tryRestartIce();
   }
 
-  private tryRestartIce(): void {
+  /** Not while an attempt still waits for its answer. */
+  private startIceRestart(): void {
+    if (this.iceRestartTimer === undefined) {
+      this.tryRestartIce();
+    }
+  }
+
+  private tryRestartIce(resend = false): void {
     if (this.reconnectFailed || this.peer.connectionState === "closed") {
       return;
     }
@@ -483,30 +427,23 @@ export class RtcPeer {
     }
     this.iceRestartAttempts++;
     console.log(`ICE restart attempt ${this.iceRestartAttempts}/${this.MAX_ICE_RESTART_ATTEMPTS}...`);
-    this.peer.restartIce();
+    const pending = this.peer.pendingLocalDescription;
+    if (resend && pending) {
+      // The same offer, so an answer to either copy fits.
+      this.onOffer?.({ type: pending.type, sdp: pending.sdp });
+    } else {
+      // Not restartIce(): it waits for the answer to the last offer, and that offer may be lost.
+      this.createOffer({ iceRestart: true }).catch((err) => console.error("Failed to offer an ICE restart:", err));
+    }
 
-    this.clearIceRestartTimer();
+    clearTimeout(this.iceRestartTimer);
     this.iceRestartTimer = setTimeout(() => {
       this.iceRestartTimer = undefined;
       const state = this.peer.connectionState;
       if (state !== "connected" && state !== "closed") {
-        this.tryRestartIce();
+        this.tryRestartIce(true);
       }
     }, this.ICE_RESTART_TIMEOUT_MS);
-  }
-
-  private clearDisconnectTimer(): void {
-    if (this.disconnectTimer !== undefined) {
-      clearTimeout(this.disconnectTimer);
-      this.disconnectTimer = undefined;
-    }
-  }
-
-  private clearIceRestartTimer(): void {
-    if (this.iceRestartTimer !== undefined) {
-      clearTimeout(this.iceRestartTimer);
-      this.iceRestartTimer = undefined;
-    }
   }
 
   /**
@@ -546,14 +483,12 @@ export class RtcPeer {
       console.debug(`[${sid}] get ${track.kind} tracks => label: ${track.label}, id: ${track.id}`);
     });
 
-    this.onStream?.(remoteStream);
-    this.onSfuStream?.(sid, remoteStream);
+    this.onStream?.(remoteStream, sid);
   }
 
   protected onDataChannelMessage(role: ChannelRole, event: MessageEvent): void {
     this.messageQueue.push({ role, buffer: event.data as ArrayBuffer });
-    if (!this.isProcessingQueue) {
-      this.isProcessingQueue = true;
+    if (this.messageQueue.length === 1) {
       this.drainQueue().catch((err) => console.error("Inbound queue failed:", err));
     }
   }
@@ -563,11 +498,10 @@ export class RtcPeer {
       await yieldToEventLoop();
 
       let deadline = performance.now() + 5; // 5 ms budget per slice
-      while (this.messageQueueHead < this.messageQueue.length) {
-        const { role, buffer } = this.messageQueue[this.messageQueueHead++];
-
+      // Messages that arrive meanwhile join the end of this loop.
+      for (const { role, buffer } of this.messageQueue) {
         try {
-          this.dispatchPayload(role, new Uint8Array(buffer));
+          this.onPacket?.(role, Packet.decode(new Uint8Array(buffer)));
         } catch (err) {
           console.error("Failed to handle an inbound packet:", err);
         }
@@ -578,13 +512,7 @@ export class RtcPeer {
         }
       }
     } finally {
-      this.messageQueue = [];
-      this.messageQueueHead = 0;
-      this.isProcessingQueue = false;
+      this.messageQueue.length = 0;
     }
-  }
-
-  protected dispatchPayload(role: ChannelRole, data: Uint8Array) {
-    this.onPacket?.(role, Packet.decode(data));
   }
 }

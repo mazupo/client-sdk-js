@@ -51,7 +51,7 @@ export class Microphone {
         this.asking = false;
         this.blocked = true;
         // Not an error: a viewer without a microphone still watches.
-        console.debug(`SfuRoom: no microphone, so this viewer only listens: ${err instanceof Error ? err.message : String(err)}`);
+        console.debug(`No microphone, so this viewer only listens: ${err instanceof Error ? err.message : String(err)}`);
       }
       return;
     }

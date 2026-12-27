@@ -98,7 +98,7 @@ export class MqttCamera extends Connection {
 
     this.readers = [ChannelRole.Lossy, ChannelRole.Reliable].map(() => this.packetReader(this.deviceId));
 
-    peer.onSfuStream = (id, stream) => this.onStream?.(stream, id);
+    peer.onStream = (stream, id) => this.onStream?.(stream, id);
     peer.onIceCandidate = (ice) => client.send('ice', JSON.stringify(ice.candidate));
     peer.onConnectionStateChange = (state) => this.onPeerState(state);
     peer.onReconnectFailed = () => this.fail({ code: 'reconnect_failed', message: 'The connection to the device dropped and could not be restored.' });
@@ -107,12 +107,13 @@ export class MqttCamera extends Connection {
     peer.onOffer = (offer) => client.send('offer', JSON.stringify(this.capBitrate(offer)));
 
     client.onIceCandidate = (ice) => peer.addIceCandidate(ice);
-    client.onAnswer = (sdp) => peer.setRemoteDescription(sdp);
-    client.onOffer = async (sdp) => {
-      const answer = await peer.createAnswer(sdp);
-      if (answer) {
-        client.send('answer', JSON.stringify(this.capBitrate(answer)));
-      }
+    client.onAnswer = (sdp) => {
+      // An answer does not say which offer it is for: after an ICE restart, a late one can be left over.
+      peer.setRemoteDescription(sdp).catch((err) => console.warn('Ignored an answer from the device:', err));
+    };
+    client.onOffer = (sdp) => {
+      peer.answerOffer(sdp, (answer) => client.send('answer', JSON.stringify(this.capBitrate(answer))))
+        .catch((err) => console.warn('Failed to answer an offer from the device:', err));
     };
     client.onError = (err) => this.emitError({ code: 'signaling', message: err.message });
     client.onConnect = () => {

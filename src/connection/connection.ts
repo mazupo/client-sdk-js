@@ -123,8 +123,9 @@ export abstract class Connection {
 
   /** Retunes the jitter buffer of every track received. Same meaning as the option. */
   setJitterBufferTarget(target: number | null): void {
-    this.jitterBufferTarget = clampJitterBufferTarget(target);
-    this.peers().forEach((peer) => peer.setJitterBufferTarget(target));
+    const clamped = clampJitterBufferTarget(target);
+    this.jitterBufferTarget = clamped;
+    this.peers().forEach((peer) => peer.setJitterBufferTarget(clamped));
   }
 
   /** The target last asked for, not the one the browser settled on. `undefined`: none. */

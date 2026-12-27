@@ -82,6 +82,20 @@ export class FakeStream {
   }
 }
 
+/** Like the browser's: a spread copies none of its fields. */
+class FakeDescription {
+  constructor(private readonly init: RTCSessionDescriptionInit) {}
+  get type() {
+    return this.init.type;
+  }
+  get sdp() {
+    return this.init.sdp ?? "";
+  }
+  toJSON() {
+    return { type: this.type, sdp: this.sdp };
+  }
+}
+
 export class FakePeer extends Emitter {
   static all: FakePeer[] = [];
   /** What createOffer() gives. By default `offer-<peer>-<count>`. */
@@ -104,6 +118,9 @@ export class FakePeer extends Emitter {
   constructor(public config: RTCConfiguration) {
     super();
     FakePeer.all.push(this);
+  }
+  get pendingLocalDescription() {
+    return this.signalingState === "have-local-offer" ? new FakeDescription(this.localDescription!) : null;
   }
   get remoteDescription() {
     return this.remote.at(-1) ?? null;
@@ -136,6 +153,16 @@ export class FakePeer extends Emitter {
     }
   }
   async setRemoteDescription(description: RTCSessionDescriptionInit) {
+    if (description.type === "answer" && this.signalingState !== "have-local-offer") {
+      throw new Error(`InvalidStateError: an answer in ${this.signalingState}`);
+    }
+    if (description.type === "offer" && !description.sdp) {
+      throw new Error("OperationError: no SDP");
+    }
+    // The browser drops its own offer for one from the other side.
+    if (description.type === "offer" && this.signalingState === "have-local-offer") {
+      this.rollbacks++;
+    }
     this.remote.push(description);
     this.signalingState = description.type === "offer" ? "have-remote-offer" : "stable";
   }
@@ -148,7 +175,12 @@ export class FakePeer extends Emitter {
   setConfiguration(config: RTCConfiguration) {
     this.config = config;
   }
-  restartIce() {}
+  /** Like the browser: asks for an offer only while no other one is waiting for its answer. */
+  restartIce() {
+    if (this.signalingState === "stable") {
+      this.dispatch("negotiationneeded");
+    }
+  }
   addTransceiver(track: FakeTrack | string, init: RTCRtpTransceiverInit) {
     const transceiver = {
       mid: "",

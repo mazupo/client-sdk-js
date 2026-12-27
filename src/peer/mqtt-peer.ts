@@ -1,5 +1,6 @@
-import { Packet, Request } from "../proto/packet";
+import { DisconnectRequest_DisconnectReason, Packet, Request } from "../proto/packet";
 import { sendIpc } from "../rtc/ipc-sender";
+import { Microphone } from "../rtc/microphone";
 import { generateRequestId } from "../utils/rtc-tools";
 import {
   ChannelRole,
@@ -14,6 +15,7 @@ import {
 export class MqttPeer extends RtcPeer {
   private primaryKey?: string;
   private firstCameraClaimed = false;
+  private microphone?: Microphone;
 
   constructor(config: RtcPeerConfig) {
     super(config);
@@ -21,10 +23,19 @@ export class MqttPeer extends RtcPeer {
     if (!this.options.datachannelOnly) {
       console.debug("Create MqttPeer with video/audio transceiver.");
       this.peer.addTransceiver("video", { direction: "recvonly" });
-      const audio = this.peer.addTransceiver("audio", { direction: "sendrecv" });
+      const { sender } = this.peer.addTransceiver("audio", { direction: "sendrecv" });
+      // The first offer has the audio line, so a microphone that comes later needs no new one.
+      const microphone = new Microphone(true, this.options.isMicOn ?? false, () => {
+        sender.replaceTrack(microphone.track ?? null).catch((err) => {
+          console.warn("Failed to send the microphone:", err);
+        });
+      });
+      this.microphone = microphone;
       // Without a microphone the call still goes ahead, only without audio from this side.
-      this.createlocalAudioStream(audio.sender).catch((err) => {
-        console.warn("No microphone, so the device gets no audio from this viewer:", err);
+      microphone.ask().then(() => {
+        if (microphone.blocked) {
+          console.warn("No microphone, so the device gets no audio from this viewer.");
+        }
       });
     }
 
@@ -49,19 +60,21 @@ export class MqttPeer extends RtcPeer {
   }
 
   close = () => {
-    this.primaryKey = undefined;
-    this.firstCameraClaimed = false;
-
     if (this.isChannelOpen(ChannelRole.Reliable)) {
       const packet = Packet.create({
         requestId: generateRequestId(),
-        request: Request.create({ disconnect: { reason: 1 } })
+        request: Request.create({ disconnect: { reason: DisconnectRequest_DisconnectReason.CLIENT_INITIATED } })
       });
-      this.sendOn(ChannelRole.Reliable, Packet.encode(packet).finish());
+      this.send(Packet.encode(packet).finish());
     }
 
+    this.microphone?.stop();
     super.close();
     console.debug("MqttPeer is closed.");
+  }
+
+  override toggleMic(enabled: boolean): void {
+    this.microphone?.turn(enabled);
   }
 
   /** Apply codec preferences to every video transceiver before each description. */
@@ -117,14 +130,6 @@ export class MqttPeer extends RtcPeer {
   /** Sends an encoded Packet on `_reliable`. False if it is not open. */
   send(packet: Uint8Array<ArrayBuffer>): boolean {
     return this.sendOn(ChannelRole.Reliable, packet);
-  }
-
-  sendText = (msg: string, mode: IpcMode = 'reliable') => {
-    this.sendData(new TextEncoder().encode(msg), mode);
-  }
-
-  sendData = (binary: Uint8Array, mode: IpcMode = 'reliable') => {
-    this.sendToEndpoint(binary, mode);
   }
 
   /** @internal Addressed send, for whatever encodes for a named endpoint. */
