@@ -1,8 +1,8 @@
 import type { ConnectionError } from '../connection/types';
 import type { IpcMode, IpcOptions, PeerOptions, RtcPeer } from '../peer/rtc-peer';
+import type { Microphone } from '../rtc/microphone';
 import type { PacketReader } from '../rtc/packet-reader';
 import type { Access } from './api';
-import type { Microphone } from './microphone';
 import type { RoomDevice, RoomViewerInfo } from './types';
 
 /** A device and a viewer as the session knows them. SfuRoom adds what arrives from them. */
