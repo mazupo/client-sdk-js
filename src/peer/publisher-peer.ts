@@ -1,14 +1,13 @@
 import { DataPacket_Kind, UserPacket, DataPacket } from '@livekit/protocol';
 import {
   ChannelRole,
-  IpcMode,
+  ChannelMode,
   IpcOptions,
-  ipcModeToRole,
   roleInit,
   RtcPeer,
   RtcPeerConfig,
 } from "./rtc-peer";
-import { sendIpc } from '../rtc/ipc-sender';
+import { SEND_HIGH_WATER, sendIpc } from '../rtc/ipc-sender';
 
 export class PublisherPeer extends RtcPeer {
 
@@ -34,19 +33,18 @@ export class PublisherPeer extends RtcPeer {
     this.peer.addTrack(track, stream);
   }
 
-  /** Sends an encoded Packet on `_reliable`, to `to` only. False if it is not open. */
-  send(packet: Uint8Array, to: string[]): boolean {
-    return this.sendOn(ChannelRole.Reliable, dataPacket(packet, 'reliable', to));
+  send(packet: Uint8Array, mode: ChannelMode, to: string[]): boolean {
+    return this.sendOn(mode, dataPacket(packet, mode, to), SEND_HIGH_WATER);
   }
 
   /** Sends an IPC message to `to` only. False if it did not go. */
-  sendToEndpoint(binary: Uint8Array, mode: IpcMode, options: IpcOptions | undefined, to: string[]): boolean {
-    return sendIpc({ channel: this.channel(ipcModeToRole(mode)), wrap: (packet) => dataPacket(packet, mode, to) }, binary, mode, options);
+  sendToEndpoint(binary: Uint8Array, mode: ChannelMode, options: IpcOptions | undefined, to: string[]): boolean {
+    return sendIpc({ channel: this.channel(mode), wrap: (packet) => dataPacket(packet, mode, to) }, binary, mode, options);
   }
 }
 
 /** One Packet in a LiveKit data packet. LiveKit sends it to everyone when `to` is empty. */
-function dataPacket(payload: Uint8Array, mode: IpcMode, to: string[]): Uint8Array<ArrayBuffer> {
+function dataPacket(payload: Uint8Array, mode: ChannelMode, to: string[]): Uint8Array<ArrayBuffer> {
   const packet = new DataPacket({
     kind: mode === 'lossy' ? DataPacket_Kind.LOSSY : DataPacket_Kind.RELIABLE,
     destinationIdentities: to,

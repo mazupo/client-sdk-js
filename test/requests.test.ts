@@ -35,13 +35,12 @@ class FakeDevice {
   constructor() {
     this.requests = new Requests("cam-1", {
       blocked: () => (this.open ? undefined : { code: "not_connected", message: "cam-1 is not connected." }),
-      send: (bytes) => {
-        const packet = Packet.decode(bytes);
+      send: (packet) => {
         this.sent.push({ requestId: packet.requestId, request: packet.request! });
-        return true;
       },
+      forget: () => {},
     });
-    this.reader = new PacketReader(() => this.requests, (body) => this.ipc.push(new TextDecoder().decode(body)));
+    this.reader = new PacketReader(() => this.requests, (body) => this.ipc.push(new TextDecoder().decode(body)), () => {});
   }
 
   last() {

@@ -172,10 +172,13 @@ export function generateRequestId(): string {
   );
 }
 
-/** Sends on a data channel. False if it did not go: the channel is not open, or its queue is full. */
-export function sendOn(channel: RTCDataChannel | undefined, data: Uint8Array<ArrayBuffer>): boolean {
+/** Sends on a data channel. False if it did not go: the channel is not open, or its queue is full or holds over `limit`. */
+export function sendOn(channel: RTCDataChannel | undefined, data: Uint8Array<ArrayBuffer>, limit = Infinity): boolean {
   if (channel?.readyState !== 'open') {
     console.warn(`Cannot send on '${channel?.label ?? 'a missing channel'}': it is not open.`);
+    return false;
+  }
+  if (channel.bufferedAmount > limit) {
     return false;
   }
   try {

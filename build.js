@@ -20,6 +20,7 @@ const tests = [
   { in: 'test/max-bitrate.test.ts', out: '.test-build/max-bitrate.cjs' },
   { in: 'test/cloudflare-session.test.ts', out: '.test-build/cloudflare-session.cjs' },
   { in: 'test/livekit-session.test.ts', out: '.test-build/livekit-session.cjs' },
+  { in: 'test/outbox.test.ts', out: '.test-build/outbox.cjs' },
   { in: 'test/requests.test.ts', out: '.test-build/requests.cjs' },
   { in: 'test/connections.test.ts', out: '.test-build/connections.cjs', alias: { mqtt: './test/fakes/mqtt.ts' } },
 ];

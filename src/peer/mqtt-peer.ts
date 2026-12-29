@@ -1,12 +1,11 @@
 import { DisconnectRequest_DisconnectReason, Packet, Request } from "../proto/packet";
-import { sendIpc } from "../rtc/ipc-sender";
+import { SEND_HIGH_WATER, sendIpc } from "../rtc/ipc-sender";
 import { Microphone } from "../rtc/microphone";
 import { generateRequestId } from "../utils/rtc-tools";
 import {
   ChannelRole,
-  IpcMode,
+  ChannelMode,
   IpcOptions,
-  ipcModeToRole,
   RtcPeer,
   RtcPeerConfig
 } from "./rtc-peer";
@@ -60,12 +59,12 @@ export class MqttPeer extends RtcPeer {
   }
 
   close = () => {
-    if (this.isChannelOpen(ChannelRole.Reliable)) {
+    if (this.canSend("reliable")) {
       const packet = Packet.create({
         requestId: generateRequestId(),
         request: Request.create({ disconnect: { reason: DisconnectRequest_DisconnectReason.CLIENT_INITIATED } })
       });
-      this.send(Packet.encode(packet).finish());
+      this.sendOn("reliable", Packet.encode(packet).finish());
     }
 
     this.microphone?.stop();
@@ -127,13 +126,12 @@ export class MqttPeer extends RtcPeer {
     }
   }
 
-  /** Sends an encoded Packet on `_reliable`. False if it is not open. */
-  send(packet: Uint8Array<ArrayBuffer>): boolean {
-    return this.sendOn(ChannelRole.Reliable, packet);
+  send(packet: Uint8Array<ArrayBuffer>, mode: ChannelMode): boolean {
+    return this.sendOn(mode, packet, SEND_HIGH_WATER);
   }
 
   /** @internal Addressed send, for whatever encodes for a named endpoint. */
-  sendToEndpoint = (binary: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions) => {
-    return sendIpc({ channel: this.channel(ipcModeToRole(mode)) }, binary, mode, options);
+  sendToEndpoint = (binary: Uint8Array, mode: ChannelMode = 'reliable', options?: IpcOptions) => {
+    return sendIpc({ channel: this.channel(mode) }, binary, mode, options);
   }
 }

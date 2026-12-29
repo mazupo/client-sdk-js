@@ -78,11 +78,14 @@ export function requestCase(request: Request): RequestType | undefined {
   return set[0] as RequestType | undefined;
 }
 
-/** Which IPC channel a message goes out on. Per message, not a connection-time setting. */
-export type IpcMode = 'lossy' | 'reliable';
+export type ChannelMode = 'lossy' | 'reliable';
 
-export function ipcModeToRole(mode: IpcMode): ChannelRole {
-  return mode === 'lossy' ? ChannelRole.Lossy : ChannelRole.Reliable;
+/** `resend`: on `_lossy`, until it arrives. */
+export type IpcMode = ChannelMode | 'resend';
+
+/** `resend` may fall back to `_reliable`. */
+export function requiredChannel(mode: IpcMode): ChannelMode {
+  return mode === 'lossy' ? 'lossy' : 'reliable';
 }
 
 /**
@@ -288,22 +291,18 @@ export class RtcPeer {
     channel.onmessage = (e) => this.onDataChannelMessage(role, e);
   }
 
-  protected channel(role: ChannelRole): RTCDataChannel | undefined {
-    return this.channels[role];
-  }
-
-  protected isChannelOpen(role: ChannelRole): boolean {
-    return this.channels[role]?.readyState === 'open';
+  protected channel(mode: ChannelMode): RTCDataChannel | undefined {
+    return this.channels[mode === 'lossy' ? ChannelRole.Lossy : ChannelRole.Reliable];
   }
 
   /** Whether a payload sent with this mode would go out right now. */
-  canSend(mode: IpcMode = 'reliable'): boolean {
-    return this.isChannelOpen(ipcModeToRole(mode));
+  canSend(mode: ChannelMode = 'reliable'): boolean {
+    return this.channel(mode)?.readyState === 'open';
   }
 
   /** False if it did not go. */
-  protected sendOn(role: ChannelRole, data: Uint8Array<ArrayBuffer>): boolean {
-    return sendOn(this.channels[role], data);
+  protected sendOn(mode: ChannelMode, data: Uint8Array<ArrayBuffer>, limit?: number): boolean {
+    return sendOn(this.channel(mode), data, limit);
   }
 
   /** Before each description. The MQTT peer picks its codec here. */

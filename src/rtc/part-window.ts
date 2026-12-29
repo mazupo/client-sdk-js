@@ -39,7 +39,7 @@ export class PartWindow {
 
   /** A part came, `ms` after it was asked for. */
   done(ms: number): void {
-    this.learn(ms);
+    this.measure(ms);
     this.release();
   }
 
@@ -51,7 +51,8 @@ export class PartWindow {
     waiting.forEach((wake) => wake());
   }
 
-  private learn(ms: number): void {
+  /** For an owner that counts its parts itself. */
+  measure(ms: number): void {
     const now = this.now();
     const span = this.bases.at(-1);
     if (span && now - span.at < BASE_SPAN_MS) {

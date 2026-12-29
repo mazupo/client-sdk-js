@@ -1,4 +1,4 @@
-import { Packet } from "../proto/packet";
+import { Confirm, Packet } from "../proto/packet";
 import { StreamAssembler } from "./datachannel-receiver";
 import { Requests } from "./requests";
 
@@ -12,6 +12,7 @@ export class PacketReader {
   constructor(
     private readonly requests: () => Requests | undefined,
     private readonly onIpc: (body: Uint8Array) => void,
+    private readonly onConfirm: (confirm: Confirm) => void,
     onIpcProgress?: (received: number, total: number) => void,
   ) {
     this.assembler = new StreamAssembler({
@@ -43,6 +44,8 @@ export class PacketReader {
     const body = packet.raw ?? packet.ipc?.payload;
     if (body !== undefined) {
       this.onIpc(body);
+    } else if (packet.confirm) {
+      this.onConfirm(packet.confirm);
     } else if (packet.response) {
       if (this.owns(packet.requestId)) {
         this.requests()!.answer(packet.requestId, { response: packet.response });

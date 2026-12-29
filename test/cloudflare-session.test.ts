@@ -16,6 +16,7 @@ import { SfuRoom } from "../src/sfu/sfu-room";
 import { RoomDevice, RoomViewerInfo } from "../src/sfu/types";
 import { ConnectionError, ConnectionStatus } from "../src/connection/types";
 import { check, run } from "./fakes/check";
+import { confirmOn } from "./fakes/inbox";
 import { advance, flush, stopTimers } from "./fakes/clock";
 import { mic } from "./fakes/microphone";
 import { FakeWebSocket } from "./fakes/web-socket";
@@ -439,6 +440,7 @@ async function main() {
     const reliable = setup.pc.channel("_reliable")!;
     check(lossy.init.negotiated === true && lossy.init.id === 2 && lossy.init.ordered === false && lossy.init.maxRetransmits === 0, "_lossy: negotiated id 2, unordered, no retransmits");
     check(reliable.init.negotiated === true && reliable.init.id === 4 && reliable.init.ordered === true, "_reliable: negotiated id 4, ordered");
+    const inbox = confirmOn(lossy);
     lossy.open();
     reliable.open();
     reliable.receive(ipcText("hello viewer"));
@@ -460,10 +462,12 @@ async function main() {
     const cam = setup.devices()[0];
     check(cam.control.mine && cam.canSend, "in control, can send");
     check(setup.room.sendTextTo("cam", "hello device") === true, "sendTextTo");
-    const packet = Packet.decode(reliable.sent.at(-1)!);
-    check(new TextDecoder().decode(packet.raw) === "hello device", "Packet { raw } on _reliable");
+    await advance(100);
+    check(inbox.texts().at(-1) === "hello device" && reliable.sent.length === 0, "Packet { raw } on _lossy");
+    check([...inbox.viewers].join() === "lab-a/alice", "under this viewer's name");
     check(setup.room.canSend() && setup.room.sendText("to everything I control") === true, "sendText goes to the devices this viewer controls");
-    check(new TextDecoder().decode(Packet.decode(reliable.sent.at(-1)!).raw) === "to everything I control", "and arrived on cam");
+    await advance(100);
+    check(inbox.texts().at(-1) === "to everything I control", "and arrived on cam");
     check(setup.room.sendTextTo("cam2", "nope") === false, "sendTextTo a device it does not control is refused");
 
     const sampler = setup.room.gamepad({ hz: 1 });
@@ -900,7 +904,7 @@ async function main() {
     check(nameOf("1") === undefined && nameOf("3") === undefined, "none after disconnect");
   }
 
-  console.log("[35] reply: asked for with take_control and opened alone; requests go on _reliable, answers come on reply");
+  console.log("[35] reply: asked for with take_control and opened alone; requests go on _lossy, answers come on reply");
   {
     reset();
     const setup = await joinedRoom([device("cam", LIVE, 1, { dataChannels: true })], { ipc: true });
@@ -917,6 +921,7 @@ async function main() {
     const reliable = setup.pc.channel("_reliable")!;
     lossy.open();
     reliable.open();
+    const inbox = confirmOn(lossy);
     check((await setup.room.snapshot("cam").catch((error) => error.code)) === "not_controller", "no requests before control");
 
     setup.room.takeControl("cam");
@@ -936,8 +941,9 @@ async function main() {
     await flush();
 
     const asked = setup.room.snapshot("cam");
-    const request = Packet.decode(reliable.sent.at(-1)!);
-    check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _reliable");
+    await advance(100);
+    const request = inbox.packets.at(-1)!;
+    check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _lossy");
     const answer = (body: Partial<Packet>) => reply.receive(Packet.encode(Packet.fromPartial(body)).finish());
     answer({ requestId: request.requestId, stream: { streamId: "s1", header: { totalLength: 3, mimeType: "image/jpeg" } } });
     answer({ stream: { streamId: "s1", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
@@ -945,14 +951,14 @@ async function main() {
     check((await asked) === "data:image/jpeg;base64,AQID", "and its answer on reply resolves it");
 
     setup.pc.setState("disconnected");
-    const beforeDrop = reliable.sent.length;
+    const beforeDrop = inbox.packets.length;
     const waiting = setup.room.snapshot("cam").then(() => "resolved", (error) => error.code);
     await advance(60_000);
-    check(reliable.sent.length === beforeDrop, "a request made while the PeerConnection is down waits, and does not time out");
+    check(inbox.packets.length === beforeDrop, "a request made while the PeerConnection is down waits, and does not time out");
     setup.pc.setState("connected");
     await flush();
-    check(reliable.sent.length === beforeDrop + 1, "it goes out once the PeerConnection is back");
-    const second = Packet.decode(reliable.sent.at(-1)!);
+    check(inbox.packets.length === beforeDrop + 1, "it goes out once the PeerConnection is back");
+    const second = inbox.packets.at(-1)!;
     answer({ requestId: second.requestId, stream: { streamId: "s2", header: { totalLength: 3, mimeType: "image/jpeg" } } });
     answer({ stream: { streamId: "s2", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
     answer({ stream: { streamId: "s2", trailer: { reason: "" } } });
@@ -1052,6 +1058,7 @@ async function main() {
     for (const { label } of three) {
       setup.pc.channel(label)!.open();
     }
+    const inbox = confirmOn(setup.pc.channel("_lossy")!);
     const me = { room: "lab-a", viewerId: "alice" };
     setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: me }) });
     await flush();
@@ -1059,7 +1066,7 @@ async function main() {
     let outcome = "";
     void setup.room.downloadFile("cam", "/rec/a.mp4").then(() => "resolved", (error) => error.code).then((code) => (outcome = code));
     await flush();
-    check(setup.pc.channel("_reliable")!.sent.length > 0, "the download asks for its first parts");
+    check(inbox.packets.length > 0, "the download asks for its first parts");
     setup.ws.receive({ device: device("cam", LIVE, 1, { dataChannels: true, controller: { room: "lab-a", viewerId: "bob" } }) });
     await flush();
     check(outcome === "not_controller", "it fails with not_controller as soon as someone else controls the device");

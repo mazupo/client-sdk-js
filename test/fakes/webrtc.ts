@@ -27,6 +27,7 @@ export class FakeChannel extends Emitter {
   sent: Uint8Array[] = [];
   /** Its queue takes no more: send() throws, as a browser's does. */
   full = false;
+  onSend?: (data: Uint8Array) => void;
   constructor(public label: string, public init: RTCDataChannelInit) {
     super();
   }
@@ -35,6 +36,7 @@ export class FakeChannel extends Emitter {
       throw new DOMException("RTCDataChannel send queue is full", "OperationError");
     }
     this.sent.push(data);
+    this.onSend?.(data);
   }
   close() {
     if (this.readyState !== "closed") {

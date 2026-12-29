@@ -1,5 +1,5 @@
 import type { ConnectionError } from '../connection/types';
-import type { IpcMode, IpcOptions, PeerOptions, RtcPeer } from '../peer/rtc-peer';
+import type { ChannelMode, IpcOptions, PeerOptions, RtcPeer } from '../peer/rtc-peer';
 import type { Microphone } from '../rtc/microphone';
 import type { PacketReader } from '../rtc/packet-reader';
 import type { Access } from './api';
@@ -35,12 +35,13 @@ export interface RoomSession {
   /** Whether requests and their answers get through now. */
   reachable(): boolean;
   /** Whether a message to the device would reach it now. Only its controller's does. */
-  controls(deviceId: string, mode: IpcMode): boolean;
-  send(deviceIds: string[], data: Uint8Array, mode: IpcMode, options?: IpcOptions): boolean;
+  controls(deviceId: string, mode: ChannelMode): boolean;
+  send(deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean;
   /** Whether the answers of a device this viewer controls can come back. */
   canAnswer(deviceId: string): boolean;
-  /** Sends an encoded Packet with a request to the device. False if it went nowhere. */
-  ask(deviceId: string, packet: Uint8Array<ArrayBuffer>): boolean;
+  sendPacket(deviceId: string, packet: Uint8Array<ArrayBuffer>, mode: ChannelMode): boolean;
+  /** For `Delivery.viewer`. */
+  viewerName(): string;
 
   /** Whether the device can be asked for control now. If not, SfuRoom asks after a later change. */
   canTake(deviceId: string): boolean;

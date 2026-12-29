@@ -310,7 +310,7 @@ class FakeConnection extends Connection {
     return [];
   }
 
-  protected deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions) {
+  protected deliver(_deviceIds: string[], data: Uint8Array, mode: IpcMode, options?: IpcOptions) {
     if (!this.link) {
       return false;
     }
@@ -318,8 +318,12 @@ class FakeConnection extends Connection {
     return true;
   }
 
-  protected deliverable() {
-    return this.link;
+  protected targets() {
+    return this.link ? ["cam"] : [];
+  }
+
+  protected wire(): any {
+    return {};
   }
 }
 
@@ -357,17 +361,13 @@ class FakeRoom extends SfuRoom {
     super({ apiUrl: 'https://cloud.test/sfu', apiKey: 'viewer-key', roomId: 'lab-a' });
   }
 
-  protected override deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]) {
-    const to = (deviceIds ?? [...this.reachable]).filter((id) => this.reachable.has(id));
-    if (to.length === 0) {
-      return false;
-    }
-    this.sent.push({ data, mode, options, to });
+  protected override deliver(deviceIds: string[], data: Uint8Array, mode: IpcMode, options?: IpcOptions) {
+    this.sent.push({ to: deviceIds, data, mode, options });
     return true;
   }
 
-  protected override deliverable(_mode: IpcMode, deviceIds?: string[]) {
-    return (deviceIds ?? [...this.reachable]).some((id) => this.reachable.has(id));
+  protected override targets(_mode: IpcMode, deviceIds?: string[]) {
+    return (deviceIds ?? [...this.reachable]).filter((id) => this.reachable.has(id));
   }
 }
 

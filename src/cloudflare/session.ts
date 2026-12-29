@@ -16,9 +16,9 @@ import {
 } from '../proto/cloudflare';
 import { Packet } from '../proto/packet';
 import { CloudflarePeer } from '../peer/cloudflare-peer';
-import { ChannelRole, IpcMode, IpcOptions, roleInit } from '../peer/rtc-peer';
+import { ChannelMode, ChannelRole, IpcOptions, roleInit } from '../peer/rtc-peer';
 import { PacketReader } from '../rtc/packet-reader';
-import { sendIpc } from '../rtc/ipc-sender';
+import { SEND_HIGH_WATER, sendIpc } from '../rtc/ipc-sender';
 import { Access } from '../sfu/api';
 import { ReceivedTrack, RoomHost, RoomSession, SessionDevice, SessionViewer } from '../sfu/session';
 import { RoomViewer } from '../sfu/types';
@@ -251,11 +251,15 @@ export class CloudflareSession implements RoomSession {
     return this.dataSubs.get(deviceId)?.channels.get('reply')?.readyState === 'open';
   }
 
-  ask(deviceId: string, packet: Uint8Array<ArrayBuffer>): boolean {
-    return sendOn(this.dataSubs.get(deviceId)?.channels.get('_reliable'), packet);
+  sendPacket(deviceId: string, packet: Uint8Array<ArrayBuffer>, mode: ChannelMode): boolean {
+    return sendOn(this.dataSubs.get(deviceId)?.channels.get(`_${mode}`), packet, SEND_HIGH_WATER);
   }
 
-  send(deviceIds: string[], data: Uint8Array, mode: IpcMode, options?: IpcOptions): boolean {
+  viewerName(): string {
+    return this.me ? `${this.me.room}/${this.me.viewerId}` : '';
+  }
+
+  send(deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean {
     let sent = false;
     for (const deviceId of deviceIds) {
       sent = sendIpc({ channel: this.dataSubs.get(deviceId)?.channels.get(`_${mode}`) }, data, mode, options) || sent;
@@ -269,7 +273,7 @@ export class CloudflareSession implements RoomSession {
     }
   }
 
-  controls(deviceId: string, mode: IpcMode): boolean {
+  controls(deviceId: string, mode: ChannelMode): boolean {
     const data = this.dataSubs.get(deviceId);
     const info = this.infos.get(deviceId);
     return Boolean(

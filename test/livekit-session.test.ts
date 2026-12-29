@@ -27,6 +27,7 @@ import { SfuRoom } from "../src/sfu/sfu-room";
 import { SfuRoomOptions } from "../src/sfu/types";
 import { check, run } from "./fakes/check";
 import { advance, flush, stopTimers } from "./fakes/clock";
+import { FakeInbox } from "./fakes/inbox";
 import { mic } from "./fakes/microphone";
 import { FakeWebSocket } from "./fakes/web-socket";
 import { Emitter, FakeChannel, FakePeer } from "./fakes/webrtc";
@@ -128,6 +129,8 @@ class Setup {
   readonly errors: ConnectionError[] = [];
   readonly messages: string[] = [];
   readonly streams: string[] = [];
+  /** cam's. */
+  readonly inbox = new FakeInbox();
   /** The peers this room made before are not its own any more. */
   private firstPeer = FakePeer.all.length;
   private fromServer?: FakeChannel;
@@ -180,10 +183,19 @@ class Setup {
   async connectPeers() {
     this.connectSubscriber();
     if (this.publisher) {
+      this.publisher.channel("_lossy")!.onSend = (data) => this.confirm(data);
       this.publisher.channels.forEach((channel) => channel.open());
       this.publisher.setState("connected");
     }
     await flush();
+  }
+  private confirm(data: Uint8Array) {
+    const sent = DataPacket.fromBinary(data);
+    const packet = Packet.decode((sent.value.value as UserPacket).payload);
+    if (packet.delivery && sent.destinationIdentities.join() === "d_cam") {
+      const reply = Packet.encode(this.inbox.take(packet)).finish();
+      queueMicrotask(() => void this.data("d_cam", reply));
+    }
   }
   /** LiveKit answers the publisher's last offer. */
   async answer() {
@@ -410,8 +422,8 @@ async function main() {
     await setup.tell(roomMessage({ devices: ["cam", "cam-2"], viewers: [ME], line: [ME] }));
     check(setup.room.canSendTo("cam") && !setup.room.canSendTo("cam-2"), "in control of cam, not of cam-2");
     check(setup.room.sendText("go"), "sendText goes out");
-    const sent = DataPacket.fromBinary(setup.publisher.channel("_reliable")!.sent.at(-1)!);
-    check(sent.destinationIdentities.join() === "d_cam" && text(Packet.decode((sent.value.value as UserPacket).payload).raw) === "go", "to cam");
+    await advance(100);
+    check(setup.inbox.texts().join() === "go" && [...setup.inbox.viewers].join() === ME, "to cam");
     await setup.data("d_cam", packet({ raw: new TextEncoder().encode("hello") }));
     await setup.data("d_far", packet({ raw: new TextEncoder().encode("not for you") }));
     check(setup.messages.join() === "cam: hello", "only cam's message arrives");
@@ -419,7 +431,7 @@ async function main() {
     const reliable = setup.publisher.channel("_reliable")!;
     const before = reliable.sent.length;
     const large = new Uint8Array(30 * 1024).fill(7);
-    check(setup.room.sendDataTo("cam", large) && setup.room.sendTextTo("cam", "after it"), "a 30 KiB message, and a short one right after");
+    check(setup.room.sendDataTo("cam", large, "reliable") && setup.room.sendTextTo("cam", "after it", "reliable"), "a 30 KiB message, and a short one right after");
     large.fill(0); // the app reuses its buffer at once
     await flush();
     const parts = reliable.sent.slice(before);
@@ -431,9 +443,9 @@ async function main() {
     check(packets.every((part) => part.destinationIdentities.join() === "d_cam"), "each to cam alone");
 
     const answered = setup.room.snapshot("cam");
-    const question = DataPacket.fromBinary(reliable.sent.at(-1)!);
-    const { requestId } = Packet.decode((question.value.value as UserPacket).payload);
-    check(question.destinationIdentities.join() === "d_cam", "a request goes to cam alone");
+    await flush();
+    const { requestId } = setup.inbox.packets.at(-1)!;
+    check(Boolean(requestId), "a request goes to cam alone");
     for (const [from, bytes] of [["d_cam-2", [9, 9, 9]], ["d_cam", [1, 2, 3]]] as const) {
       await setup.data(from, packet({ requestId, stream: { streamId: from, header: { totalLength: 3, mimeType: "image/jpeg" } } }));
       await setup.data(from, packet({ stream: { streamId: from, chunk: { offset: 0, data: new Uint8Array(bytes) } } }));
@@ -640,7 +652,7 @@ async function main() {
     ask();
     await setup.leave(LeaveRequest_Action.RECONNECT);
     ask();
-    check(!setup.room.setCameraControl("cam", 1 as any, 1 as any), "a camera control does not wait: it goes nowhere, and says so");
+    check(setup.room.setCameraControl("cam", 1 as any, 1 as any), "a camera control waits too");
     await advance(1500);
     await setup.join();
     await setup.offer();
@@ -650,15 +662,16 @@ async function main() {
     setup.connectSubscriber();
     await setup.tell(roomMessage({ line: [ME] }));
     check(setup.room.status === "connected" && outcomes.length === 0, "they still wait while the channel to the device opens");
-    // The queue is full: neither is lost, and both are asked again.
-    reliable.full = true;
-    reliable.open();
-    await flush();
-    check(!setup.room.sendText("no room"), "sendText returns false when the browser's queue is full");
-    reliable.full = false;
-    check(outcomes.length === 0 && reliable.sent.length === 0, "a full queue fails no request");
-    await advance(10_000);
-    check(reliable.sent.length === 2, "both go out");
+    // The queue is full: neither is lost, and both go again.
+    const lossy = setup.publisher.channel("_lossy")!;
+    reliable.full = lossy.full = true;
+    await setup.connectPeers();
+    check(!setup.room.sendText("no room", "reliable"), "sendText on _reliable returns false when the browser's queue is full");
+    await advance(300);
+    reliable.full = lossy.full = false;
+    check(outcomes.length === 0 && lossy.sent.length === 0, "a full queue fails no request");
+    await advance(300);
+    check(setup.inbox.packets.filter(({ request }) => request?.takeSnapshot).length === 2, "both go out");
     setup.room.disconnect();
     await flush();
     check(outcomes.join() === "closed,closed", "and end with the room");
