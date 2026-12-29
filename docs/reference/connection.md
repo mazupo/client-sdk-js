@@ -49,6 +49,7 @@ Every connection takes these, next to its own options.
 | --- | --- |
 | `timeout` | Not `connected` within `timeout`. The connection closes. |
 | `reconnect_failed` | The connection dropped and did not come back. The connection closes. |
+| `not_delivered` | The device may not have got some messages, for example because you lost control of it. |
 | `signaling` | `MqttCamera`: the broker refused something, such as the topic subscription. |
 | `token`, `replaced`, `control` and more | `SfuRoom`. See [onError there](sfu-room.md#onerror). |
 
@@ -92,21 +93,29 @@ The current status, the same as the last `onStatus`.
 
 ### sendText
 
-`.sendText(text: string, mode?: 'reliable' | 'lossy'): boolean`
+`.sendText(text: string, mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 Sends text to the device's IPC socket. In a room, it goes to every device you can send to. Returns `false` if it went nowhere.
 
-`mode` is `reliable` by default. `reliable` sends the message again until it arrives. `lossy` may drop it, but has less delay. A message larger than 14 KiB goes in parts, in the order you send it. It works only on `reliable`: on `lossy`, it returns `false`.
+`mode` says how it goes:
+
+| Mode | What it does |
+| --- | --- |
+| `resend` (the default) | Sends the message on `_lossy` until the device confirms it. It arrives once and in order. |
+| `lossy` | Sends the message once. It may not arrive. At most 14 KiB. |
+| `reliable` | Sends the message on `_reliable`. If the network drops just then, the gamepad can stop for seconds. |
+
+`resend` needs pi-webrtc 5.1 on the device. With an older one, it works like `reliable`.
 
 ### sendData
 
-`.sendData(data: Uint8Array, mode?: 'reliable' | 'lossy'): boolean`
+`.sendData(data: Uint8Array, mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 The same as `sendText`, for bytes.
 
 ### canSend
 
-`.canSend(mode?: 'reliable' | 'lossy'): boolean`
+`.canSend(mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 Whether `sendText()` would reach a device right now, and what the device sends back would reach you.
 
@@ -219,6 +228,7 @@ The Promise fails with a `RequestError`. It has a `code`, a `message` and the `d
 | `no_snapshot` | The device has no picture yet. |
 | `no_recorder` | The device runs without `--record-mode=on-demand`. |
 | `not_connected` | `MqttCamera`: not connected. |
+| `unknown` | The device restarted before it answered. Check if it did what you asked. |
 | `not_controller` | `SfuRoom`: you do not control the device, or you lost control while it answered. |
 | `no_reply` | `SfuRoom`: you control the device, but its answers cannot reach you. The server may be older than this SDK. IPC still works. |
 | `closed` | The connection closed before the answer came. |

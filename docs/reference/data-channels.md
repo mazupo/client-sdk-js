@@ -4,8 +4,8 @@ The SDK uses two DataChannels, `_lossy` and `_reliable`. Requests, their answers
 
 | Role | Label | SCTP id | Ordered | Delivery | Carries |
 | --- | --- | --- | --- | --- | --- |
-| `ChannelRole.Lossy` | `_lossy` | 2 | no | may drop | IPC, like UDP |
-| `ChannelRole.Reliable` | `_reliable` | 3 | yes | reliable | Requests, answers and IPC, like TCP |
+| `ChannelRole.Lossy` | `_lossy` | 2 | no | may drop | The gamepad, `lossy` messages, requests, and other messages |
+| `ChannelRole.Reliable` | `_reliable` | 3 | yes | reliable | Answers, and IPC in `reliable` mode |
 
 ## Which connection has which channel
 
@@ -22,6 +22,12 @@ Each request has a `request_id`, and its answer has the same id.
 - No `request_id`: an IPC message, for `onMessage`.
 - Someone else's `request_id`: dropped.
 
-A message over 14 KiB goes in parts of 14 KiB, the most that every server takes in one. Large answers take turns, so a snapshot that you ask for during a download does not wait for the whole file.
+## After a network drop
+
+Old gamepad input and `lossy` messages are dropped, so control is back at once. The SDK sends requests and other messages again, and the device runs each one once, in order. This needs pi-webrtc 5.1 on the device.
+
+## Large messages
+
+A large message goes in parts. Large answers take turns, so a snapshot that you ask for during a download does not wait for the whole file.
 
 See also [DataChannels in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/reference/datachannels).

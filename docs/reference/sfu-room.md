@@ -82,19 +82,19 @@ Gives up control or your place in line.
 
 ### sendTextTo
 
-`.sendTextTo(deviceId: string, text: string, mode?: 'reliable' | 'lossy'): boolean`
+`.sendTextTo(deviceId: string, text: string, mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 Sends text to one device. Returns `false` if it cannot reach the device now.
 
 ### sendDataTo
 
-`.sendDataTo(deviceId: string, data: Uint8Array, mode?: 'reliable' | 'lossy'): boolean`
+`.sendDataTo(deviceId: string, data: Uint8Array, mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 The same as `sendTextTo`, for bytes.
 
 ### canSendTo
 
-`.canSendTo(deviceId: string, mode?: 'reliable' | 'lossy'): boolean`
+`.canSendTo(deviceId: string, mode?: 'resend' | 'lossy' | 'reliable'): boolean`
 
 Whether a message to this device would reach it right now, and what it sends back would reach you.
 

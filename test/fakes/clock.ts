@@ -27,6 +27,7 @@ function stop(id: number) {
 (globalThis as any).setInterval = (fn: () => void, ms: number) => start(fn, ms, ms);
 (globalThis as any).clearInterval = stop;
 Date.now = () => now;
+performance.now = () => now;
 Math.random = () => 0;
 
 /** Lets promise chains and handlers run. */

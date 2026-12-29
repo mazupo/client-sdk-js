@@ -8,6 +8,7 @@ import { MqttCamera } from "../src/mqtt/mqtt-camera";
 import { MqttCameraOptions } from "../src/mqtt/types";
 import { Packet } from "../src/proto/packet";
 import { check, run } from "./fakes/check";
+import { confirmOn } from "./fakes/inbox";
 import { mic } from "./fakes/microphone";
 import { FakeMqttClient } from "./fakes/mqtt";
 import { FakePeer } from "./fakes/webrtc";
@@ -23,6 +24,25 @@ function ipc(text: string): Uint8Array {
 
 function text(bytes: Uint8Array | undefined): string {
   return new TextDecoder().decode(bytes);
+}
+
+async function olderDevice() {
+  console.log("an older device, while its channel is full");
+  const old = new MqttCamera({ deviceId: "cam-old", host: "mqtt.test", datachannelOnly: true, timeout: 0 });
+  old.connect();
+  await wait(5);
+  const oldPeer = FakePeer.all.at(-1)!;
+  const oldReliable = oldPeer.channel("_reliable");
+  oldReliable.open();
+  oldPeer.channel("_lossy").open();
+  oldPeer.setState("connected");
+  await wait(2500);
+  oldReliable.full = true;
+  check(old.sendText("later"), "sendText keeps the message");
+  oldReliable.full = false;
+  await wait(150);
+  check(oldReliable.sent.map((data) => text(Packet.decode(data).raw)).join() === "later", "and it goes when there is room");
+  old.disconnect();
 }
 
 async function mqttCamera() {
@@ -51,35 +71,41 @@ async function mqttCamera() {
   peer.setState("connected");
   check(camera.status === "connected", "connected");
 
-  console.log("[3] IPC goes over _reliable, and comes back with the device id");
+  console.log("[3] IPC goes on _lossy until it is confirmed, and comes back with the device id");
   const reliable = peer.channel("_reliable");
   check(reliable.init.negotiated === true && reliable.init.id === 3, "_reliable negotiated on id 3");
   check(!camera.canSend() && camera.sendText("too early") === false, "nothing goes out before it opens");
-  reliable.open();
-  check(camera.canSend() && camera.sendText("hi device") === true, "sendText once open");
-  check(text(Packet.decode(reliable.sent.at(-1)!).raw) === "hi device", "as Packet { raw }");
   const lossy = peer.channel("_lossy");
+  const inbox = confirmOn(lossy);
+  reliable.open();
   lossy.open();
-  check(camera.sendData(new Uint8Array(15 * 1024), "lossy") === false && lossy.sent.length === 0, "lossy over 14 KiB is refused, and says so");
+  check(camera.canSend() && camera.sendText("hi device") === true, "sendText once open");
+  await wait(150);
+  check(inbox.texts().join() === "hi device" && reliable.sent.length === 0, "as Packet { raw }");
+  check(camera.sendText("once", "reliable") && text(Packet.decode(reliable.sent.at(-1)!).raw) === "once", "or on _reliable if asked to");
+  const before = lossy.sent.length;
+  check(camera.sendData(new Uint8Array(15 * 1024), "lossy") === false && lossy.sent.length === before, "lossy over 14 KiB is refused, and says so");
+  check(camera.sendToEndpoint(new Uint8Array(15 * 1024), "resend", { endpoint: "arm" }) === false && lossy.sent.length === before, "so is one to an endpoint");
   reliable.receive(ipc("hi viewer"));
   await wait(5);
   check(messages.at(-1)?.data === "hi viewer" && messages.at(-1)?.deviceId === "cam-1", "onMessage(data, deviceId)");
   check(peer.channels.map((channel) => `${channel.label}:${channel.init.id}`).join() === "_lossy:2,_reliable:3", "only _lossy and _reliable");
   const asked = camera.snapshot();
-  const request = Packet.decode(reliable.sent.at(-1)!);
-  check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _reliable");
+  await wait(5);
+  const request = inbox.packets.at(-1)!;
+  check(Boolean(request.requestId && request.request?.takeSnapshot), "snapshot() asks on _lossy");
   const answer = (body: Partial<Packet>) => reliable.receive(Packet.encode(Packet.create(body)).finish());
   answer({ requestId: request.requestId, stream: { streamId: "s1", header: { totalLength: 3, mimeType: "image/jpeg" } } });
   answer({ stream: { streamId: "s1", chunk: { offset: 0, data: new Uint8Array([1, 2, 3]) } } });
   answer({ stream: { streamId: "s1", trailer: { reason: "" } } });
   check((await asked) === "data:image/jpeg;base64,AQID", "and the answer on _reliable resolves it");
-  reliable.full = true;
-  check(camera.sendText("no room") === false, "sendText returns false when the browser's queue is full");
+  reliable.full = lossy.full = true;
+  check(camera.sendText("no room", "reliable") === false, "sendText on _reliable returns false when the browser's queue is full");
   let lost = false;
   camera.snapshot().catch(() => (lost = true));
   await wait(5);
   check(!lost, "and a request waits, to be asked again");
-  reliable.full = false;
+  reliable.full = lossy.full = false;
 
   console.log("[4] streams, speaker and jitter buffer");
   peer.receiveTrack("1", "video", "camera-stream");
@@ -325,4 +351,7 @@ async function connected(deviceId: string, options: Partial<MqttCameraOptions> =
   return { camera, mqtt, peer, published: () => offers().length, lastOffer: () => offers().at(-1), answers: () => sent("answer") };
 }
 
-run(mqttCamera);
+run(async () => {
+  await mqttCamera();
+  await olderDevice();
+});

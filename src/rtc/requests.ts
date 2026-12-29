@@ -33,8 +33,8 @@ export class RequestError extends Error {
 export interface RequestLink {
   /** Why the device cannot be asked now, or undefined if it can. */
   blocked(): { code: string; message: string } | undefined;
-  /** Sends an encoded Packet on `_reliable`. False if it went nowhere. */
-  send(packet: Uint8Array<ArrayBuffer>): boolean;
+  send(packet: Packet): void;
+  forget(requestId: string): void;
 }
 
 export interface ListRecordingsOptions {
@@ -61,7 +61,7 @@ type Answer = { response?: Response; stream?: StreamResult };
 
 interface Pending {
   type: RequestType;
-  packet: Uint8Array<ArrayBuffer>;
+  packet: Packet;
   timeoutMs: number;
   retries: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -175,7 +175,8 @@ export class Requests {
       return false;
     }
     const request = Request.create({ controlCamera: { id: key, value } });
-    return this.link.send(Packet.encode(Packet.create({ requestId: generateRequestId(), request })).finish());
+    this.link.send(Packet.create({ requestId: generateRequestId(), request }));
+    return true;
   }
 
   /** Whether this request id is one of ours that waits for its answer. */
@@ -190,7 +191,19 @@ export class Requests {
   /** The device could not answer, e.g. `busy` or `not found`. */
   fail(requestId: string, reason: string): void {
     const code = reason.trim().replace(/\s+/g, "_");
-    this.settle(requestId)?.reject(new RequestError(code, `${this.deviceId}: ${reason}`, this.deviceId));
+    this.reject(requestId, code, `${this.deviceId}: ${reason}`);
+  }
+
+  /** False if it is not one of ours. */
+  lost(requestId: string): boolean {
+    const entry = this.pending.get(requestId);
+    if (!entry) {
+      return false;
+    }
+    if (!this.askAgain(requestId, entry)) {
+      this.reject(requestId, 'unknown', `${this.deviceId} may or may not have done it. Check before you ask again.`);
+    }
+    return true;
   }
 
   /** Part of an answer arrived. It is still coming, so it waits its full time again. */
@@ -222,7 +235,7 @@ export class Requests {
         entry.held = false;
         const blocked = this.link.blocked();
         if (blocked) {
-          this.settle(requestId)?.reject(new RequestError(blocked.code, blocked.message, this.deviceId));
+          this.reject(requestId, blocked.code, blocked.message);
           continue;
         }
         this.link.send(entry.packet);
@@ -234,7 +247,7 @@ export class Requests {
   /** Fails every request still waiting. */
   cancel(code: string, message: string): void {
     for (const requestId of [...this.pending.keys()]) {
-      this.settle(requestId)?.reject(new RequestError(code, message, this.deviceId));
+      this.reject(requestId, code, message);
     }
   }
 
@@ -244,7 +257,7 @@ export class Requests {
       return Promise.reject(new RequestError(blocked.code, blocked.message, this.deviceId));
     }
     const requestId = generateRequestId();
-    const packet = Packet.encode(Packet.create({ requestId, request })).finish();
+    const packet = Packet.create({ requestId, request });
     return new Promise((resolve, reject) => {
       const entry: Pending = { type: requestCase(request)!, packet, timeoutMs, retries, resolve, reject, held: this.paused };
       this.pending.set(requestId, entry);
@@ -265,17 +278,25 @@ export class Requests {
   private expire(requestId: string, entry: Pending): void {
     const blocked = this.link.blocked();
     if (blocked) {
-      this.settle(requestId)?.reject(new RequestError(blocked.code, blocked.message, this.deviceId));
-      return;
+      this.reject(requestId, blocked.code, blocked.message);
+    } else if (!this.askAgain(requestId, entry)) {
+      this.reject(requestId, "timeout", `${this.deviceId} did not answer. The device and this SDK must both be v5.`);
     }
-    if (entry.retries > 0) {
-      entry.retries--;
-      this.link.send(entry.packet);
-      this.arm(requestId, entry);
-      return;
+  }
+
+  private askAgain(requestId: string, entry: Pending): boolean {
+    if (entry.retries === 0) {
+      return false;
     }
-    const message = `${this.deviceId} did not answer. The device and this SDK must both be v5.`;
-    this.settle(requestId)?.reject(new RequestError("timeout", message, this.deviceId));
+    entry.retries--;
+    this.link.forget(requestId);
+    this.link.send(entry.packet);
+    this.arm(requestId, entry);
+    return true;
+  }
+
+  private reject(requestId: string, code: string, message: string): void {
+    this.settle(requestId)?.reject(new RequestError(code, message, this.deviceId));
   }
 
   private settle(requestId: string): Pending | undefined {
@@ -283,6 +304,7 @@ export class Requests {
     if (entry) {
       clearTimeout(entry.timer);
       this.pending.delete(requestId);
+      this.link.forget(requestId);
     }
     return entry;
   }

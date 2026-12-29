@@ -21,7 +21,7 @@ import {
   UpdateSubscription,
 } from '@livekit/protocol';
 import { PublisherPeer } from '../peer/publisher-peer';
-import { ChannelRole, IpcMode, IpcOptions, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
+import { ChannelMode, ChannelRole, IpcOptions, RtcPeer, RtcPeerConfig } from '../peer/rtc-peer';
 import { SubscriberPeer } from '../peer/subscriber-peer';
 import { PacketReader } from '../rtc/packet-reader';
 import { Access, ApiError } from '../sfu/api';
@@ -183,12 +183,12 @@ export class LiveKitSession implements RoomSession {
   }
 
   /** LiveKit lets this viewer send before the server says that it controls the device. */
-  controls(deviceId: string, mode: IpcMode): boolean {
+  controls(deviceId: string, mode: ChannelMode): boolean {
     const device = this.device(deviceId);
     return this.inRoom && device?.controller?.identity === this.identity && Boolean(this.publisher?.canSend(mode));
   }
 
-  send(deviceIds: string[], data: Uint8Array, mode: IpcMode, options?: IpcOptions): boolean {
+  send(deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean {
     return this.publisher?.sendToEndpoint(data, mode, options, deviceIds.map((deviceId) => this.device(deviceId)!.identity)) ?? false;
   }
 
@@ -196,8 +196,12 @@ export class LiveKitSession implements RoomSession {
     return true;
   }
 
-  ask(deviceId: string, packet: Uint8Array<ArrayBuffer>): boolean {
-    return this.controls(deviceId, 'reliable') && this.publisher!.send(packet, [this.device(deviceId)!.identity]);
+  sendPacket(deviceId: string, packet: Uint8Array<ArrayBuffer>, mode: ChannelMode): boolean {
+    return this.controls(deviceId, mode) && this.publisher!.send(packet, mode, [this.device(deviceId)!.identity]);
+  }
+
+  viewerName(): string {
+    return this.identity;
   }
 
   canTake(deviceId: string): boolean {

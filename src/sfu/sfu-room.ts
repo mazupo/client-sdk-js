@@ -1,14 +1,14 @@
 import { CloudflareSession } from '../cloudflare/session';
-import { Connection } from '../connection/connection';
+import { Connection, Wire } from '../connection/connection';
 import { RoomGamepadOptions } from '../connection/types';
 import { CameraControlValue } from '../constants/camera-property';
 import { GamepadSampler } from '../gamepad/sampler';
 import { LiveKitSession } from '../livekit/session';
-import { IpcMode, IpcOptions, RtcPeer } from '../peer/rtc-peer';
+import { ChannelMode, IpcMode, IpcOptions, RtcPeer, requiredChannel } from '../peer/rtc-peer';
 import { CameraControlId } from '../proto/camera_control';
 import { QueryFileResponse, RecordingResponse } from '../proto/packet';
 import { Microphone } from '../rtc/microphone';
-import { DownloadOptions, ListRecordingsOptions, RequestLink } from '../rtc/requests';
+import { DownloadOptions, ListRecordingsOptions } from '../rtc/requests';
 import { generateRequestId } from '../utils/rtc-tools';
 import { Access, ApiError, postApi } from './api';
 import { ReceivedMedia } from './received-media';
@@ -117,7 +117,7 @@ export class SfuRoom extends Connection {
     return (this.session?.devices() ?? []).map((device) => ({
       ...device,
       stream: this.media.devices.get(device.deviceId),
-      canSend: this.deliverable('reliable', [device.deviceId]),
+      canSend: this.canSendTo(device.deviceId),
     }));
   }
 
@@ -132,18 +132,22 @@ export class SfuRoom extends Connection {
   }
 
   /** Sends text to one device. False if it cannot reach it now. */
-  sendTextTo(deviceId: string, text: string, mode: IpcMode = 'reliable'): boolean {
+  sendTextTo(deviceId: string, text: string, mode: IpcMode = 'resend'): boolean {
     return this.sendDataTo(deviceId, new TextEncoder().encode(text), mode);
   }
 
   /** Sends bytes to one device, or to an IPC endpoint on it with `options`. False if it cannot reach it now. */
-  sendDataTo(deviceId: string, data: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions): boolean {
-    return this.deliver(data, mode, options, [deviceId]);
+  sendDataTo(deviceId: string, data: Uint8Array, mode: IpcMode = 'resend', options?: IpcOptions): boolean {
+    const sent = this.route(data, mode, options, [deviceId]);
+    if (!sent) {
+      console.warn(`Cannot send to ${deviceId}: this viewer does not control it, or its channel is not open.`);
+    }
+    return sent;
   }
 
   /** Whether a message sent to this device right now would reach it. */
-  canSendTo(deviceId: string, mode: IpcMode = 'reliable'): boolean {
-    return this.deliverable(mode, [deviceId]);
+  canSendTo(deviceId: string, mode: IpcMode = 'resend'): boolean {
+    return this.targets(requiredChannel(mode), [deviceId]).length > 0;
   }
 
   /** A still image from one device, as a data URL. `quality` is `0` to `100`. */
@@ -243,14 +247,14 @@ export class SfuRoom extends Connection {
   }
 
   /** Only the controller may ask a device, once its answers can come back. */
-  protected requestLink(deviceId: string): RequestLink {
+  protected wire(deviceId: string): Wire {
     return {
       blocked: () => {
         // It waits until the room is back, and this is asked again.
         if (this.status === 'reconnecting' && this.controlled.has(deviceId)) {
           return undefined;
         }
-        if (!this.deliverable('reliable', [deviceId])) {
+        if (!this.canSendTo(deviceId)) {
           return { code: 'not_controller', message: `Take control of ${deviceId} first, and wait until it is yours.` };
         }
         if (!this.session!.canAnswer(deviceId)) {
@@ -258,28 +262,16 @@ export class SfuRoom extends Connection {
         }
         return undefined;
       },
-      send: (packet) => this.session?.ask(deviceId, packet) ?? false,
+      send: (packet, mode) => this.session?.sendPacket(deviceId, packet, mode) ?? false,
+      viewer: () => this.session?.viewerName() ?? '',
     };
   }
 
-  /** Sends to the devices this viewer controls, or only to `deviceIds`. */
-  protected deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]): boolean {
-    const targets = this.targets(mode, deviceIds);
-    if (targets.length === 0) {
-      if (deviceIds) {
-        console.warn(`Cannot send to ${deviceIds.join(', ')}: this viewer does not control it, or its channel is not open.`);
-      }
-      return false;
-    }
-    return this.session!.send(targets, data, mode, options);
+  protected deliver(deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean {
+    return this.session?.send(deviceIds, data, mode, options) ?? false;
   }
 
-  protected deliverable(mode: IpcMode, deviceIds?: string[]): boolean {
-    return this.targets(mode, deviceIds).length > 0;
-  }
-
-  /** The devices a message would reach. */
-  private targets(mode: IpcMode, deviceIds?: string[]): string[] {
+  protected targets(mode: ChannelMode, deviceIds?: string[]): string[] {
     const session = this.session;
     if (!session) {
       return [];
@@ -404,7 +396,12 @@ export class SfuRoom extends Connection {
     this.controlled = new Set(devices.filter(({ control }) => control.mine).map(({ deviceId }) => deviceId));
     for (const deviceId of before) {
       if (!this.controlled.has(deviceId)) {
-        this.cancelRequests(deviceId, 'not_controller', `You no longer control ${deviceId}.`);
+        this.closeLine(deviceId, 'not_controller', `You no longer control ${deviceId}.`);
+      }
+    }
+    for (const deviceId of this.controlled) {
+      if (!before.has(deviceId)) {
+        this.openLine(deviceId);
       }
     }
   }

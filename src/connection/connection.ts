@@ -1,9 +1,26 @@
 import { GamepadSampler } from '../gamepad/sampler';
-import { IpcMode, IpcOptions, PeerOptions, RequestType, RtcPeer } from '../peer/rtc-peer';
+import { ChannelMode, IpcMode, IpcOptions, PeerOptions, RequestType, RtcPeer, requiredChannel } from '../peer/rtc-peer';
+import { ipcPackets, refuses } from '../rtc/ipc-sender';
+import { Message, Outbox } from '../rtc/outbox';
 import { PacketReader } from '../rtc/packet-reader';
-import { RequestLink, Requests } from '../rtc/requests';
+import { Requests } from '../rtc/requests';
 import { clampJitterBufferTarget } from '../utils/rtc-tools';
 import { ConnectionError, ConnectionOptions, ConnectionStatus, GamepadOptions } from './types';
+
+export interface Wire {
+  /** Undefined if the device can be asked. */
+  blocked(): { code: string; message: string } | undefined;
+  send(packet: Uint8Array<ArrayBuffer>, mode: ChannelMode): boolean;
+  /** Empty without an SFU. */
+  viewer(): string;
+}
+
+/** IPC waits apart, so requests need not wait for it. */
+interface Line {
+  requests: Requests;
+  asked: Outbox;
+  ipc: Outbox;
+}
 
 /** What every connection shares: status, errors, IPC, requests, gamepad, audio and the jitter buffer. */
 export abstract class Connection {
@@ -25,7 +42,7 @@ export abstract class Connection {
   private jitterBufferTarget?: number | null;
   private sampler?: GamepadSampler;
   /** By device id. */
-  private readonly requestsById = new Map<string, Requests>();
+  private readonly lines = new Map<string, Line>();
   /** The way to the devices is down: no request times out. */
   private requestsPaused = false;
 
@@ -71,23 +88,23 @@ export abstract class Connection {
   }
 
   /** Sends text to the device, or in a room to the devices you control. False if it went nowhere. */
-  sendText(text: string, mode: IpcMode = 'reliable'): boolean {
+  sendText(text: string, mode: IpcMode = 'resend'): boolean {
     return this.sendData(new TextEncoder().encode(text), mode);
   }
 
   /** Sends bytes to the device, or in a room to the devices you control. False if it went nowhere. */
-  sendData(data: Uint8Array, mode: IpcMode = 'reliable'): boolean {
-    return this.deliver(data, mode);
+  sendData(data: Uint8Array, mode: IpcMode = 'resend'): boolean {
+    return this.route(data, mode);
   }
 
   /** Whether `sendText()` or `sendData()` would reach a device right now. */
-  canSend(mode: IpcMode = 'reliable'): boolean {
-    return this.deliverable(mode);
+  canSend(mode: IpcMode = 'resend'): boolean {
+    return this.targets(requiredChannel(mode)).length > 0;
   }
 
   /** @internal Addressed send, for a named endpoint. */
-  sendToEndpoint(data: Uint8Array, mode: IpcMode = 'reliable', options?: IpcOptions): boolean {
-    return this.deliver(data, mode, options);
+  sendToEndpoint(data: Uint8Array, mode: IpcMode = 'resend', options?: IpcOptions): boolean {
+    return this.route(data, mode, options);
   }
 
   /** Sends a gamepad to the device, 60 times a second by default. One per connection: calling again returns it, started. */
@@ -135,26 +152,76 @@ export abstract class Connection {
   /** The PeerConnections in use, for the microphone, speaker and jitter buffer. */
   protected abstract peers(): RtcPeer[];
 
-  /** Sends to `deviceIds`, or by default to every device `canSend()` counts. */
-  protected abstract deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]): boolean;
+  /** The devices that the channel reaches. */
+  protected abstract targets(mode: ChannelMode, deviceIds?: string[]): string[];
 
-  protected abstract deliverable(mode: IpcMode, deviceIds?: string[]): boolean;
+  protected abstract deliver(deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean;
 
-  /** How a request reaches the device. */
-  protected abstract requestLink(deviceId: string): RequestLink;
+  protected abstract wire(deviceId: string): Wire;
+
+  protected route(data: Uint8Array, mode: IpcMode, options?: IpcOptions, deviceIds?: string[]): boolean {
+    const targets = this.targets(requiredChannel(mode), deviceIds);
+    if (targets.length === 0) {
+      return false;
+    }
+    if (mode !== 'resend') {
+      return this.deliver(targets, data, mode, options);
+    }
+    if (refuses(data, mode, options)) {
+      return false;
+    }
+    // The app may reuse its buffer.
+    const packets = ipcPackets(data.slice(), options);
+    targets.forEach((deviceId) => this.line(deviceId).ipc.send(packets));
+    return true;
+  }
 
   /** The requests to one device. */
   protected requests(deviceId: string): Requests {
-    let requests = this.requestsById.get(deviceId);
-    if (!requests) {
-      requests = new Requests(deviceId, this.requestLink(deviceId));
-      requests.onProgress = (received, total, type) => this.onProgress?.(received, total, type, deviceId);
-      this.requestsById.set(deviceId, requests);
+    return this.line(deviceId).requests;
+  }
+
+  private line(deviceId: string): Line {
+    let line = this.lines.get(deviceId);
+    if (!line) {
+      line = this.createLine(deviceId);
+      this.lines.set(deviceId, line);
       if (this.requestsPaused) {
-        requests.pause();
+        line.requests.pause();
       }
     }
-    return requests;
+    return line;
+  }
+
+  private createLine(deviceId: string): Line {
+    const wire = this.wire(deviceId);
+    const outbox = () => new Outbox({
+      ready: () => this.targets('lossy', [deviceId]).length > 0,
+      send: (packet, mode) => wire.send(packet, mode),
+      viewer: () => wire.viewer(),
+      onLost: (messages) => this.lost(deviceId, messages),
+    });
+    const asked = outbox();
+    const requests = new Requests(deviceId, {
+      blocked: () => wire.blocked(),
+      send: (packet) => asked.send([packet]),
+      forget: (requestId) => asked.forget(requestId),
+    });
+    requests.onProgress = (received, total, type) => this.onProgress?.(received, total, type, deviceId);
+    return { requests, asked, ipc: outbox() };
+  }
+
+  private lost(deviceId: string, messages: Message[]): void {
+    const count = messages.filter(({ packets: [{ requestId }] }) => !this.requests(deviceId).lost(requestId)).length;
+    if (count > 0) {
+      this.emitError({ code: 'not_delivered', message: `${deviceId} may not have got ${count} message(s).`, deviceId });
+    }
+  }
+
+  protected openLine(deviceId: string): void {
+    const { asked, ipc } = this.line(deviceId);
+    asked.start();
+    ipc.start();
   }
 
   /**
@@ -166,12 +233,16 @@ export abstract class Connection {
       return;
     }
     this.requestsPaused = paused;
-    this.requestsById.forEach((requests) => (paused ? requests.pause() : requests.resume()));
+    this.lines.forEach(({ requests }) => (paused ? requests.pause() : requests.resume()));
   }
 
-  /** Fails the requests to one device, e.g. when this viewer lost control of it. */
-  protected cancelRequests(deviceId: string, code: string, message: string): void {
-    this.requestsById.get(deviceId)?.cancel(code, message);
+  protected closeLine(deviceId: string, code: string, message: string): void {
+    const line = this.lines.get(deviceId);
+    if (line) {
+      line.requests.cancel(code, message);
+      this.lost(deviceId, line.asked.stop());
+      this.lost(deviceId, line.ipc.stop());
+    }
   }
 
   /** Reads one channel from one device: its IPC, and its answers to our requests. */
@@ -179,6 +250,11 @@ export abstract class Connection {
     return new PacketReader(
       () => this.requests(deviceId),
       (body) => this.onMessage?.(body, deviceId),
+      (confirm) => {
+        const line = this.lines.get(deviceId);
+        line?.asked.receive(confirm);
+        line?.ipc.receive(confirm);
+      },
       (received, total) => this.onProgress?.(received, total, RequestType.Ipc, deviceId),
     );
   }
@@ -203,8 +279,12 @@ export abstract class Connection {
     }
     this.currentStatus = status;
     if (status === 'closed') {
-      this.requestsById.forEach((requests) => requests.cancel('closed', 'The connection closed.'));
-      this.requestsById.clear();
+      this.lines.forEach(({ requests, asked, ipc }) => {
+        requests.cancel('closed', 'The connection closed.');
+        asked.stop();
+        ipc.stop();
+      });
+      this.lines.clear();
       this.requestsPaused = false;
     }
     this.onStatus?.(status);

@@ -1,12 +1,12 @@
-import { Connection } from '../connection/connection';
+import { Connection, Wire } from '../connection/connection';
 import { DEFAULT } from '../constants';
 import { CameraControlValue } from '../constants/camera-property';
 import { MqttPeer } from '../peer/mqtt-peer';
-import { ChannelRole, IpcMode, IpcOptions, RtcPeer } from '../peer/rtc-peer';
+import { ChannelMode, ChannelRole, IpcOptions, RtcPeer } from '../peer/rtc-peer';
 import { CameraControlId } from '../proto/camera_control';
 import { QueryFileResponse, RecordingResponse } from '../proto/packet';
 import { PacketReader } from '../rtc/packet-reader';
-import { DownloadOptions, ListRecordingsOptions, RequestLink } from '../rtc/requests';
+import { DownloadOptions, ListRecordingsOptions } from '../rtc/requests';
 import { MqttClient } from '../signaling/mqtt-client';
 import { withMaxBitrate } from '../utils/rtc-tools';
 import { MqttCameraOptions } from './types';
@@ -152,27 +152,26 @@ export class MqttCamera extends Connection {
     return this.peer ? [this.peer] : [];
   }
 
-  protected deliver(data: Uint8Array, mode: IpcMode, options?: IpcOptions): boolean {
-    if (!this.peer?.canSend(mode)) {
-      return false;
-    }
-    return this.peer.sendToEndpoint(data, mode, options);
+  protected targets(mode: ChannelMode): string[] {
+    return this.peer?.canSend(mode) ? [this.deviceId] : [];
   }
 
-  protected requestLink(): RequestLink {
+  protected deliver(_deviceIds: string[], data: Uint8Array, mode: ChannelMode, options?: IpcOptions): boolean {
+    return this.peer?.sendToEndpoint(data, mode, options) ?? false;
+  }
+
+  protected wire(): Wire {
     return {
       blocked: () => (this.peer?.canSend('reliable') ? undefined : { code: 'not_connected', message: `${this.deviceId} is not connected.` }),
-      send: (packet) => this.peer?.send(packet) ?? false,
+      send: (packet, mode) => this.peer?.send(packet, mode) ?? false,
+      viewer: () => '',
     };
-  }
-
-  protected deliverable(mode: IpcMode): boolean {
-    return this.peer?.canSend(mode) ?? false;
   }
 
   private onPeerState(state: RTCPeerConnectionState): void {
     this.pauseRequests(state !== 'connected');
     if (state === 'connected') {
+      this.openLine(this.deviceId);
       this.setStatus('connected');
     } else if ((state === 'disconnected' || state === 'failed') && this.status === 'connected') {
       // The peer restarts ICE on its own; onReconnectFailed says when it gives up.

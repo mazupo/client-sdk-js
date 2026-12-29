@@ -2,10 +2,11 @@
 
 Send data to a program on the device and get its answers. The device runs pi-webrtc with `--enable-ipc`. See [IPC messages in the pi-webrtc docs](https://mazupo.com/docs/pi-webrtc/integrations/ipc).
 
-You choose the channel for each message:
+You choose how each message goes:
 
-- `reliable` (the default) sends the message again until it arrives.
-- `lossy` may drop the message, but has less delay.
+- `resend` (the default) sends the message again until it arrives.
+- `lossy` sends it once. Use it for steady input, such as steering.
+- `reliable` uses the reliable channel. It can stop the gamepad for seconds when the network drops.
 
 ```javascript
 import { ChannelRole, MqttCamera } from '@mazupo/client';
@@ -34,6 +35,6 @@ camera.onMessage = (data, deviceId) => {
 camera.connect();
 ```
 
-Use `sendData()` to send binary data. Messages larger than 14 KiB are split into parts, and only work on `reliable`. See [sendText](../reference/connection.md#sendtext).
+Use `sendData()` to send binary data. `lossy` takes at most 14 KiB. See [sendText](../reference/connection.md#sendtext).
 
 In a room, `sendText()` goes to every device it can reach, and `sendTextTo(deviceId, text)` to one. See [Rooms](rooms.md#send-messages-to-a-device).
