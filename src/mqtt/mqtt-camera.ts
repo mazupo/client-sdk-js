@@ -108,6 +108,10 @@ export class MqttCamera extends Connection {
 
     client.onIceCandidate = (ice) => peer.addIceCandidate(ice);
     client.onAnswer = (sdp) => {
+      if (peer.isNewRemote(sdp)) {
+        this.reopen();
+        return;
+      }
       // An answer does not say which offer it is for: after an ICE restart, a late one can be left over.
       peer.setRemoteDescription(sdp).catch((err) => console.warn('Ignored an answer from the device:', err));
     };
@@ -133,6 +137,15 @@ export class MqttCamera extends Connection {
     this.peer = undefined;
     this.client?.disconnect();
     this.client = undefined;
+  }
+
+  /** The device restarted. On the old peer, a message sent now could close its channel for good. */
+  private reopen(): void {
+    this.pauseRequests(true);
+    this.setStatus('reconnecting');
+    this.close();
+    this.startTimeout();
+    this.open();
   }
 
   protected peers(): RtcPeer[] {

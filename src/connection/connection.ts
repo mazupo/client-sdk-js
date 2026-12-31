@@ -57,14 +57,7 @@ export abstract class Connection {
       return;
     }
     this.setStatus('connecting');
-    if (this.timeout > 0) {
-      this.connectTimer = setTimeout(() => {
-        this.connectTimer = undefined;
-        if (this.currentStatus !== 'connected') {
-          this.fail({ code: 'timeout', message: `Not connected within ${this.timeout} ms.` });
-        }
-      }, this.timeout);
-    }
+    this.startTimeout();
     this.open();
   }
 
@@ -225,6 +218,18 @@ export abstract class Connection {
   protected fail(error: ConnectionError): void {
     this.emitError(error);
     this.disconnect();
+  }
+
+  protected startTimeout(): void {
+    clearTimeout(this.connectTimer);
+    if (this.timeout > 0) {
+      this.connectTimer = setTimeout(() => {
+        this.connectTimer = undefined;
+        if (this.currentStatus !== 'connected') {
+          this.fail({ code: 'timeout', message: `Not connected within ${this.timeout} ms.` });
+        }
+      }, this.timeout);
+    }
   }
 
   /** The connection is closed already, e.g. replaced; tidies up and says so. */

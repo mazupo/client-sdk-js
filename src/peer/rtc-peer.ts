@@ -107,6 +107,10 @@ export function ipcBody(binary: Uint8Array, options?: IpcOptions) {
     : { raw: binary };
 }
 
+function fingerprint({ sdp }: RTCSessionDescriptionInit): string | undefined {
+  return sdp?.match(/^a=fingerprint:.*$/m)?.[0].trim().toLowerCase();
+}
+
 /** What a peer reads from its connection's options. */
 export interface PeerOptions {
   /** MQTT only: whether the microphone starts unmuted. */
@@ -333,6 +337,12 @@ export class RtcPeer {
     await this.peer.setLocalDescription(answer);
     console.debug("createAnswer: ", answer);
     return answer;
+  }
+
+  /** Whether it comes from another peer than the last one, e.g. after a restart. */
+  isNewRemote(description: RTCSessionDescriptionInit): boolean {
+    const last = this.peer.remoteDescription;
+    return last !== null && fingerprint(last) !== fingerprint(description);
   }
 
   setRemoteDescription = async (description: RTCSessionDescriptionInit) => {
