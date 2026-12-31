@@ -280,16 +280,44 @@ async function mqttCamera() {
   await wait(1);
   check(crossed.answers().length === 4, "the next one is answered");
   crossed.camera.disconnect();
+
+  console.log("[18] the device restarted: a new peer, as the old one could lose its channels");
+  const answerFrom = (print: string) => ({ type: "answer", sdp: `v=0\r\na=fingerprint:sha-256 ${print}\r\n` });
+  const restarted = await connected("cam-14", { timeout: 50 }, answerFrom("AA:01"));
+  const restartErrors: ConnectionError[] = [];
+  restarted.camera.onError = (error) => restartErrors.push(error);
+  restarted.peer.setState("failed");
+  await wait(1);
+  restarted.mqtt.deliver("answer", answerFrom("AA:01"));
+  await wait(1);
+  check(restarted.peer.remote.length === 2 && FakePeer.all.at(-1) === restarted.peer, "the same device: the peer stays");
+  restarted.mqtt.deliver("answer", answerFrom("BB:02"));
+  await wait(1);
+  const fresh = FakePeer.all.at(-1)!;
+  const freshMqtt = FakeMqttClient.all.at(-1)!;
+  check(restarted.peer.remote.length === 2 && restarted.peer.connectionState === "closed" && restarted.mqtt.ended, "a new one: its answer does not touch the old peer, which closes");
+  check(fresh !== restarted.peer && restarted.camera.status === "reconnecting", "reconnecting on a new peer");
+  check(freshMqtt.published.some((p) => p.topic.startsWith("cam-14/offer/")) && freshMqtt.options.clientId !== restarted.mqtt.options.clientId, "with an offer under a new client id");
+  freshMqtt.deliver("answer", answerFrom("CC:03"));
+  await wait(1);
+  fresh.setState("connected");
+  await wait(60);
+  check(restarted.camera.status === "connected" && restartErrors.length === 0, "connected again, with no error");
+  fresh.setState("failed");
+  await wait(1);
+  freshMqtt.deliver("answer", answerFrom("DD:04"));
+  await wait(60);
+  check(restarted.camera.status === "closed" && restartErrors[0]?.code === "timeout", "no answer this time: times out");
 }
 
 /** A camera whose first offer was answered. `published()` counts the offers that reached the broker. */
-async function connected(deviceId: string, options: Partial<MqttCameraOptions> = {}) {
+async function connected(deviceId: string, options: Partial<MqttCameraOptions> = {}, answer = { type: "answer", sdp: "v=0 first" }) {
   const camera = new MqttCamera({ deviceId, host: "mqtt.test", datachannelOnly: true, timeout: 0, ...options });
   camera.connect();
   await wait(10);
   const mqtt = FakeMqttClient.all.at(-1)!;
   const peer = FakePeer.all.at(-1)!;
-  mqtt.deliver("answer", { type: "answer", sdp: "v=0 first" });
+  mqtt.deliver("answer", answer);
   await wait(1);
   peer.setState("connected");
   const sent = (kind: string) => mqtt.published.filter((p) => p.topic.startsWith(`${deviceId}/${kind}/`)).map((p) => JSON.parse(p.message));
